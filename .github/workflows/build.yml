@@ -8,6 +8,10 @@ on:
         type: choice
         options: [reference, stock]
         default: reference
+      keep_going:
+        description: "Keep going after errors (make -k) to list every failure in one run"
+        type: boolean
+        default: false
 
 env:
   KERNEL_REPO: https://github.com/mediatek-android-development/android_kernel_mediatek_mt6761-62-4.9
@@ -85,7 +89,7 @@ jobs:
         working-directory: kernel
         run: |
           set -o pipefail
-          make O=out -j$(nproc) HOSTCFLAGS="-fcommon" zImage-dtb 2>&1 | tee build.log
+          make O=out -j$(nproc) ${{ inputs.keep_going && '-k' || '' }} HOSTCFLAGS="-fcommon" zImage-dtb 2>&1 | tee build.log
           ls -lh out/arch/arm/boot/zImage-dtb
 
       - name: Summarize
@@ -99,7 +103,7 @@ jobs:
             else
               echo "Build failed. First errors:"
               echo '```'
-              grep -n -m10 -B4 -E 'error:|Error [0-9]|Error:|No such file' build.log || tail -n 40 build.log || true
+              grep -n -m40 -B2 -E 'error:|No such file|No rule' build.log || tail -n 40 build.log || true
               echo '```'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
