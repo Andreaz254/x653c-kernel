@@ -1,0 +1,36 @@
+diff --git a/drivers/misc/mediatek/lcm/mt65xx_lcm_list.c b/drivers/misc/mediatek/lcm/mt65xx_lcm_list.c
+index 1ce17ab6a..0a1c5b571 100644
+--- a/drivers/misc/mediatek/lcm/mt65xx_lcm_list.c
++++ b/drivers/misc/mediatek/lcm/mt65xx_lcm_list.c
+@@ -680,6 +680,9 @@ struct LCM_DRIVER *lcm_driver_list[] = {
+ #if defined(NT35521_HD_DSI_VDO_TRULY_RT5081)
+ 	&nt35521_hd_dsi_vdo_truly_rt5081_lcm_drv,
+ #endif
++#if defined(NT36525B_HDP_DSI_VDO_X653C)
++	&nt36525b_hdp_dsi_vdo_x653c_lcm_drv,
++#endif
+ #if defined(R69338_HD720_DSI_VDO_JDI_DW8755A)
+ 	&r69338_hd720_dsi_vdo_jdi_dw8755a_drv,
+ #endif
+@@ -1179,6 +1182,9 @@ unsigned char lcm_name_list[][128] = {
+ #if defined(NT35521_HD_DSI_VDO_TRULY_RT5081)
+ 	"nt35521_hd_dsi_vdo_truly_rt5081_drv",
+ #endif
++#if defined(NT36525B_HDP_DSI_VDO_X653C)
++	"nt36525b_hdp_dsi_vdo_x653c_drv",
++#endif
+ 
+ #if defined(ILI9881C_HDP_DSI_VDO_ILITEK_RT5081)
+ 	"ili9881c_hdp_dsi_vdo_ilitek_rt5081_drv",
+diff --git a/drivers/misc/mediatek/lcm/mt65xx_lcm_list.h b/drivers/misc/mediatek/lcm/mt65xx_lcm_list.h
+index 33eb1e964..64b746c11 100644
+--- a/drivers/misc/mediatek/lcm/mt65xx_lcm_list.h
++++ b/drivers/misc/mediatek/lcm/mt65xx_lcm_list.h
+@@ -168,6 +168,7 @@ extern struct LCM_DRIVER nt35520_hd720_boe_lcm_drv;
+ extern struct LCM_DRIVER nt35521_hd720_dsi_vdo_boe_lcm_drv;
+ extern struct LCM_DRIVER nt35521_hd720_tm_lcm_drv;
+ extern struct LCM_DRIVER nt35521_hd_dsi_vdo_truly_rt5081_lcm_drv;
++extern struct LCM_DRIVER nt36525b_hdp_dsi_vdo_x653c_lcm_drv;
+ extern struct LCM_DRIVER r69429_wuxga_dsi_vdo_lcm_drv;
+ extern struct LCM_DRIVER r69429_wuxga_dsi_cmd_lcm_drv;
+ extern struct LCM_DRIVER rm68210_hd720_dsi_ufoe_cmd_lcm_drv;

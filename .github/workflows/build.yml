@@ -79,7 +79,7 @@ jobs:
         run: |
           if [ "${{ inputs.config }}" = stock ]; then
             mkdir -p out
-            cp ../repo/configs/x653c_stock.config out/.config
+            cat ../repo/configs/x653c_stock.config ../repo/configs/x653c_port.config > out/.config
             make O=out olddefconfig
           else
             make O=out k61v1_32_bsp_hdp_defconfig

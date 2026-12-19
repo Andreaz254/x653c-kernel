@@ -1,0 +1,20 @@
+diff --git a/drivers/misc/mediatek/video/mt6765/videox/disp_lcm.c b/drivers/misc/mediatek/video/mt6765/videox/disp_lcm.c
+index 6654a7cb2..3443ec57c 100644
+--- a/drivers/misc/mediatek/video/mt6765/videox/disp_lcm.c
++++ b/drivers/misc/mediatek/video/mt6765/videox/disp_lcm.c
+@@ -1083,10 +1083,13 @@ struct disp_lcm_handle *disp_lcm_probe(char *plcm_name,
+ 		} else {
+ 			lcm_drv = lcm_driver_list[0];
+ 			if (strcmp(lcm_drv->name, plcm_name)) {
++				/*
++				 * X653C: LK reports a legacy panel name, but it
++				 * drove the same panel, so use the only driver.
++				 */
+ 				DISPERR(
+-					"FATAL ERROR!!!LCM Driver defined in kernel(%s) is different with LK(%s)\n",
++					"LCM Driver defined in kernel(%s) is different with LK(%s), using it\n",
+ 				    lcm_drv->name, plcm_name);
+-				return NULL;
+ 			}
+ 
+ 			isLCMInited = true;

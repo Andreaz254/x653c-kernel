@@ -1,0 +1,28 @@
+diff --git a/drivers/misc/mediatek/video/mt6765/videox/disp_dts_gpio.c b/drivers/misc/mediatek/video/mt6765/videox/disp_dts_gpio.c
+index ec3499246..827a90a6a 100644
+--- a/drivers/misc/mediatek/video/mt6765/videox/disp_dts_gpio.c
++++ b/drivers/misc/mediatek/video/mt6765/videox/disp_dts_gpio.c
+@@ -30,7 +30,9 @@ static const char *this_state_name[DTS_GPIO_STATE_MAX] = {
+ 	"lcm1_rst_out0_gpio",
+ 	"lcm1_rst_out1_gpio",
+ 	"lcd_bias_enp0_gpio",
+-	"lcd_bias_enp1_gpio"
++	"lcd_bias_enp1_gpio",
++	"lcd_bias_enn0_gpio",
++	"lcd_bias_enn1_gpio"
+ };
+ 
+ /* pinctrl implementation */
+diff --git a/drivers/misc/mediatek/video/mt6765/videox/disp_dts_gpio.h b/drivers/misc/mediatek/video/mt6765/videox/disp_dts_gpio.h
+index 6aed69a55..f30cfac22 100644
+--- a/drivers/misc/mediatek/video/mt6765/videox/disp_dts_gpio.h
++++ b/drivers/misc/mediatek/video/mt6765/videox/disp_dts_gpio.h
+@@ -32,6 +32,8 @@ enum DTS_GPIO_STATE {
+ 	DTS_GPIO_STATE_LCM1_RST_OUT1,
+ 	DTS_GPIO_STATE_LCD_BIAS_ENN,
+ 	DTS_GPIO_STATE_LCD_BIAS_ENP,
++	DTS_GPIO_STATE_LCD_BIAS_ENN0,	/* lcd_bias_enn0_gpio */
++	DTS_GPIO_STATE_LCD_BIAS_ENN1,	/* lcd_bias_enn1_gpio */
+ 	DTS_GPIO_STATE_MAX,	/* for array size */
+ };
+ 

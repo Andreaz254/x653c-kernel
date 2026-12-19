@@ -301,3 +301,20 @@ static struct LCM_setting_table lcm_txd_mt_resume_setting[] = {
 	{0x11, 0, {} },
 	{REGFLAG_DELAY, 140, {} },
 };  /* @0xc13bae00, 124 entries pushed */
+
+/* ---- lcm_get_params (decoded by tools/params.py against source lcm_drv.h; identical for both panels
+ *      except esd_check_enable / customization_esd_check_enable = 1 on txd_mt, 0 on tm_tm) ----
+ * type=LCM_TYPE_DSI(2) lcm_if=1 lcm_cmd_if=1 width=720 height=1600
+ * dsi.mode=BURST_VDO_MODE(3) LANE_NUM=LCM_THREE_LANE(3) data_format.format=RGB888(2) PS=PACKED_24BIT(2)
+ * VSA=2 VBP=254 VFP=10 VACT=1600  HSA=4 HBP=90 HFP=90 HACT=720  HS_TRAIL=15
+ * PLL_CLOCK=430 ssc_disable=1 ssc_range=4 clk_lp_per_line_enable=0
+ * esd: lcm_esd_check_table[0] = {cmd 0x0A, count 1, para 0x9C}
+ * physical 67 x 150 mm (67930 x 150960 um)
+ *
+ * ---- power (identical for both panels), disp_dts_gpio states: 3/4 rst 0/1, 7/8 bias ENP 0/1, 9/10 bias ENN 0/1
+ * init_power/resume_power: state 8; mdelay 5; state 10; ocp2131 {0x00=0x14, 0x01=0x14, 0x03=0x03}; (init only: 0xFF=0x80); mdelay 15
+ *     (1 ms between bias writes)
+ * suspend_power: state 9; mdelay 5; state 7
+ * lcm_init: state 4; mdelay 10; state 3; mdelay 10; state 4; mdelay 15; push init table
+ * compare_id: AUXADC channel 2, mV = data[0]*1000 + data[1]*10; txd_mt if 301..1349 mV, tm_tm if <= 300 mV
+ */
