@@ -117,6 +117,7 @@ jobs:
             kernel/build.log
             kernel/out/.config
           if-no-files-found: ignore
+          include-hidden-files: true
 
       - name: Upload kernel
         uses: actions/upload-artifact@v4
