@@ -32,7 +32,7 @@ jobs:
       - name: Install host packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends bc bison flex libssl-dev build-essential cpio mkbootimg
+          sudo apt-get install -y --no-install-recommends bc bison flex libssl-dev build-essential cpio
 
       - name: Cache toolchain and Python 2
         id: tools-cache
@@ -95,13 +95,15 @@ jobs:
       - name: Pack boot.img (new kernel + current Magisk ramdisk)
         if: inputs.config == 'stock'
         run: |
-          mkbootimg --header_version 1 \
+          git clone -q --depth=1 https://android.googlesource.com/platform/system/tools/mkbootimg "$RUNNER_TEMP/mkbootimg"
+          M="$RUNNER_TEMP/mkbootimg"
+          python3 "$M/mkbootimg.py" --header_version 1 \
             --kernel kernel/out/arch/arm/boot/zImage-dtb --ramdisk repo/boot/ramdisk-magisk.cpio \
             --base 0x40000000 --kernel_offset 0x00008000 --ramdisk_offset 0x11b00000 \
             --second_offset 0x00f00000 --tags_offset 0x07880000 --pagesize 2048 \
             --os_version 9.0.0 --os_patch_level 2021-09 --board CY-X653C-H6114- \
             --cmdline "bootopt=64S3,32S1,32S1 buildvariant=user" -o boot-x653c.img
-          unpack_bootimg --boot_img boot-x653c.img --out "$RUNNER_TEMP/chk"
+          python3 "$M/unpack_bootimg.py" --boot_img boot-x653c.img --out "$RUNNER_TEMP/chk"
           ls -l boot-x653c.img; sha1sum boot-x653c.img
 
       - name: Summarize
