@@ -1,0 +1,6 @@
+id=x653c_klog
+name=X653C kernel log recorder
+version=v1
+versionCode=1
+author=mak3li
+description=Records dmesg from early boot to /data/local/tmp/klogs (15 min per boot, last 5 boots) plus the previous boot's pstore console-ramoops.
