@@ -92,6 +92,13 @@ jobs:
           make O=out -j$(nproc) ${{ inputs.keep_going && '-k' || '' }} HOSTCFLAGS="-fcommon" zImage-dtb 2>&1 | tee build.log
           ls -lh out/arch/arm/boot/zImage-dtb
 
+      - name: Build connectivity modules (wmt_drv, bt_drv)
+        if: inputs.config == 'stock'
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          bash repo/scripts/build-conn-modules.sh kernel modules 2>&1 | tee conn-build.log
+
       - name: Pack boot.img (new kernel + current Magisk ramdisk)
         if: inputs.config == 'stock'
         run: |
@@ -130,6 +137,7 @@ jobs:
           path: |
             kernel/build.log
             kernel/out/.config
+            conn-build.log
           if-no-files-found: ignore
           include-hidden-files: true
 
@@ -143,3 +151,4 @@ jobs:
             kernel/out/Module.symvers
             kernel/out/include/config/kernel.release
             boot-x653c.img
+            modules/*.ko
