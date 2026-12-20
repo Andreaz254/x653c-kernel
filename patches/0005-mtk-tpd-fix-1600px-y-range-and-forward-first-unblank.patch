@@ -1,0 +1,51 @@
+Subject: [PATCH] mtk_tpd: fix touch Y range on 1600-tall panels; forward first LCD ON
+
+1) The MTK touch core rewrites a 1600 px screen height to 1536 (a leftover
+   tablet quirk). The X653C's NT36525B reports Y in 0..1599, so Android scaled
+   every touch ~4% downwards and the NVT driver's range check dropped the
+   bottom 64 px, where the navigation bar is (buttons only reacted ~2 mm
+   above them). The stock Transsion kernel has the 2560->2048 check but not
+   this one. Remove it.
+
+2) The core only forwards LCD ON to the touch driver after an LCD OFF. At boot
+   there is none, so the touch driver never gets its post-display re-init.
+   Also forward the first LCD ON after boot (see nt36xxx patch).
+
+---
+diff --git a/drivers/input/touchscreen/mediatek/mtk_tpd.c b/drivers/input/touchscreen/mediatek/mtk_tpd.c
+index 95216f57a..2b80e17ca 100644
+--- a/drivers/input/touchscreen/mediatek/mtk_tpd.c
++++ b/drivers/input/touchscreen/mediatek/mtk_tpd.c
+@@ -408,6 +408,8 @@ static struct platform_driver tpd_driver = {
+ 	},
+ };
+ static struct tpd_driver_t *g_tpd_drv;
++/* X653C: forward the first LCD ON after boot to the touch driver */
++static int tpd_first_unblank_done;
+ /* hh: use fb_notifier */
+ static struct notifier_block tpd_fb_notifier;
+ /* use fb_notifier */
+@@ -437,7 +439,8 @@ static int tpd_fb_notifier_callback(
+ 	switch (blank) {
+ 	case FB_BLANK_UNBLANK:
+ 		TPD_DMESG("LCD ON Notify\n");
+-		if (g_tpd_drv && tpd_suspend_flag) {
++		if (g_tpd_drv && (tpd_suspend_flag || !tpd_first_unblank_done)) {
++			tpd_first_unblank_done = 1;
+ 			err = queue_work(touch_resume_workqueue,
+ 						&touch_resume_work);
+ 			if (!err) {
+@@ -605,8 +608,11 @@ static int tpd_probe(struct platform_device *pdev)
+ 
+ 	if (2560 == TPD_RES_X)
+ 		TPD_RES_X = 2048;
+-	if (1600 == TPD_RES_Y)
+-		TPD_RES_Y = 1536;
++	/*
++	 * X653C: no 1600 -> 1536 remap. The 720x1600 NT36525B reports
++	 * 0..1599, so the remap shifted touches down ~4% and cut off the
++	 * navigation bar (stock Transsion kernel removed it too).
++	 */
+ 	pr_debug("mtk_tpd: TPD_RES_X = %lu, TPD_RES_Y = %lu\n",
+ 		TPD_RES_X, TPD_RES_Y);
+ 
