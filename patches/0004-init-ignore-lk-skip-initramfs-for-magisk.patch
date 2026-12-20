@@ -1,0 +1,33 @@
+Subject: [PATCH] init: ignore LK's skip_initramfs so the boot ramdisk (Magisk) runs
+
+The X653C is a legacy system-as-root device (ro.build.system_root_image=true).
+On a normal boot LK appends "skip_initramfs", and the kernel then mounts
+/system as / and never runs the boot ramdisk. Magisk's ramdisk (magiskinit)
+handles system-as-root itself, and Magisk normally makes the kernel ignore the
+flag by hex-patching the string "skip_initramfs" to "want_initramfs" (the
+stock kernel on this phone carries that patch). Do the same in source.
+
+Without this, the new kernel boots Android fine but without Magisk (no su).
+Only use this kernel with a boot.img whose ramdisk is magiskinit.
+
+---
+ init/initramfs.c | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/init/initramfs.c b/init/initramfs.c
+--- a/init/initramfs.c
++++ b/init/initramfs.c
+@@ -616,7 +616,12 @@ static int __init skip_initramfs_param(char *str)
+ 	do_skip_initramfs = 1;
+ 	return 1;
+ }
+-__setup("skip_initramfs", skip_initramfs_param);
++/*
++ * X653C is legacy system-as-root: LK passes skip_initramfs on normal boot.
++ * Listen for "want_initramfs" instead (same as Magisk's kernel hex-patch) so
++ * the boot ramdisk (magiskinit) always runs and switches root itself.
++ */
++__setup("want_initramfs", skip_initramfs_param);
+
+ static int __init populate_rootfs(void)
+ {

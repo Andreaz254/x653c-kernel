@@ -1,3 +1,4 @@
 # Stock firmware dumps stay local
 *.img
 config.gz
+out-test/
