@@ -140,4 +140,6 @@ jobs:
           path: |
             kernel/out/arch/arm/boot/zImage-dtb
             kernel/out/System.map
+            kernel/out/Module.symvers
+            kernel/out/include/config/kernel.release
             boot-x653c.img
