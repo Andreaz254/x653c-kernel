@@ -1,0 +1,42 @@
+Subject: [PATCH] charger: run the MT6357 LinearCharging algorithm
+
+The X653C device tree selects algorithm_name = "LinearCharging" (MT6357 PMIC
+linear charger), but the public source only implements SwitchCharging and
+DualSwitchCharging. No algorithm ran at all, so in Android the PMIC was never
+programmed for charging current. With the screen on, the phone drained while
+plugged in (Ibat about -600 mA) and only gained charge when switched off.
+
+Hook up mtk_linear_charging.c (MediaTek's algorithm, added via overlay/;
+mtk_charger_intf.h already declares mtk_linear_charging_init).
+
+---
+ok
+diff --git a/drivers/power/supply/mediatek/charger/Makefile b/drivers/power/supply/mediatek/charger/Makefile
+index 0b39338de..a8068384a 100644
+--- a/drivers/power/supply/mediatek/charger/Makefile
++++ b/drivers/power/supply/mediatek/charger/Makefile
+@@ -26,7 +26,7 @@ subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/pmic/include
+ subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/typec/tcpc/inc
+ subdir-ccflags-y += -I$(srctree)/drivers/power/supply/mediatek/misc/
+ 
+-obj-y += charger_class.o mtk_charger.o mtk_switch_charging.o mtk_pdc_intf.o\
++obj-y += charger_class.o mtk_charger.o mtk_switch_charging.o mtk_linear_charging.o mtk_pdc_intf.o\
+ 	 mtk_chg_type_det.o mtk_pe40_intf.o
+ 
+ obj-$(CONFIG_MTK_DUAL_CHARGER_SUPPORT) += mtk_dual_switch_charging.o
+diff --git a/drivers/power/supply/mediatek/charger/mtk_charger.c b/drivers/power/supply/mediatek/charger/mtk_charger.c
+index 714ab6596..d3d2d4f4b 100644
+--- a/drivers/power/supply/mediatek/charger/mtk_charger.c
++++ b/drivers/power/supply/mediatek/charger/mtk_charger.c
+@@ -1609,6 +1609,11 @@ static int mtk_charger_parse_dt(struct charger_manager *info,
+ 		chr_err("found SwitchCharging\n");
+ 		mtk_switch_charging_init(info);
+ 	}
++	/* X653C: MT6357 PMIC linear charger (DT algorithm_name) */
++	if (strcmp(info->algorithm_name, "LinearCharging") == 0) {
++		chr_err("found LinearCharging\n");
++		mtk_linear_charging_init(info);
++	}
+ #ifdef CONFIG_MTK_DUAL_CHARGER_SUPPORT
+ 	if (strcmp(info->algorithm_name, "DualSwitchCharging") == 0) {
+ 		pr_debug("found DualSwitchCharging\n");
