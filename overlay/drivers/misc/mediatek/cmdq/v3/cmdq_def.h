@@ -442,8 +442,9 @@ struct cmdqSecDataStruct {
 	/* ISP metadata for secure camera */
 	struct cmdqSecIspMeta ispMeta;
 
-	/* client extension feature */
-	uint64_t extension;
+	/* X653C: no "extension" here; the stock ABI (mdp_submit = 328 bytes)
+	 * predates it
+	 */
 };
 
 struct cmdq_v3_replace_struct {
