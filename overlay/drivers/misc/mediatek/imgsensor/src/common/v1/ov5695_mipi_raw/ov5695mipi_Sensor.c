@@ -481,9 +481,9 @@ struct OV5695_otp_struct {
 	 int rg_ratio;
 	 int bg_ratio;
 }; 
-/*  tongxingda awb Typical */
-#define RG_Ratio_Typical 382
-#define BG_Ratio_Typical 330
+/* X653C stock (ov5695_read_otp): golden ratios of the Transsion module */
+#define RG_Ratio_Typical 316
+#define BG_Ratio_Typical 403
 static struct OV5695_otp_struct OV5695_OTP = {0};
 int OV5695_read_OTP(struct OV5695_otp_struct *otp_ptr)
 {

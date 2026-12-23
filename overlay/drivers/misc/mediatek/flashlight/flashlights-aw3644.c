@@ -78,13 +78,20 @@
 #define AW3644_REG_FLAG2			0x0B
 #define AW3644_REG_DEVICE_ID		0x0C
 
+/* X653C: stock uses the LC6 layout: front LED on LED1 (2 levels),
+ * rear LED on LED2 (30 levels, 8 torch); tables equal the stock image
+ * except where noted.
+ */
+#define TRAN_LC6
+
 #if defined(TRAN_KB7J_H615) || defined(TRAN_LC6)///////KB7J///////
 #define AW3644_LED2_LEVEL_NUM 30
 #define AW3644_LED2_LEVEL_TORCH 8
 #define AW3644_LED2_LEVEL_FLASH 30
 
 #define AW3644_LEVEL_NUM 2
-#define AW3644_LEVEL_TORCH 2
+/* X653C stock: LED1 level 0 is torch, level 1 is flash */
+#define AW3644_LEVEL_TORCH 1
 #define AW3644_LEVEL_FLASH 2
 #else
 #define AW3644_LEVEL_NUM 30
@@ -378,7 +385,7 @@ static const unsigned char aw3644_torch_level[30] = {
 	0x32, 0x46
 };
 static const unsigned char aw3644_strobe_level[30] = {
-	0x5,  0xA
+	0x5,  0x29	/* X653C stock */
 };
 #else
 static const unsigned char aw3644_torch_level[30] = {

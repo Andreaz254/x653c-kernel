@@ -9,7 +9,7 @@ behaviour: driver init, decoupled scenario, no timeout, stock torch duties.
 
 ---
 diff --git a/drivers/misc/mediatek/flashlight/flashlight-core.c b/drivers/misc/mediatek/flashlight/flashlight-core.c
-index 548bcb3..04523e4 100644
+index 548bcb3..9eb873d 100644
 --- a/drivers/misc/mediatek/flashlight/flashlight-core.c
 +++ b/drivers/misc/mediatek/flashlight/flashlight-core.c
 @@ -1530,6 +1530,153 @@ static DEVICE_ATTR_RW(flashlight_sw_disable);
@@ -23,14 +23,14 @@ index 548bcb3..04523e4 100644
 + * the camera HAL: it writes /sys/class/torch/torch/torch_level (rear LED)
 + * and /sys/class/sub_torch/sub_torch/sub_torch_level (front), and reads
 + * them back for the tile state. The vendor init chmods them 0666.
-+ *   0 off, 1 low (duty 2), 2 high (duty 6), 600..649 duty (val - 600),
-+ *   other values: on at the low duty.
-+ * Duties are the stock values (torch range of the AW3644, < 8).
++ *   0 off, 1 low, 2 high, 600..649 duty (val - 600, capped), other values:
++ *   on at the low duty. Duties per type are the stock table: rear (LED2)
++ *   2/6/max 7, front (LED1) 0 (its only torch level; 1 would be flash).
 + *****************************************************************************/
 +#define TRAN_TORCH_TYPES	2
-+#define TRAN_TORCH_DUTY_LOW1	2
-+#define TRAN_TORCH_DUTY_LOW2	6
-+#define TRAN_TORCH_DUTY_MAX	7
++static const int tran_torch_duty_low1[TRAN_TORCH_TYPES] = { 2, 0 };
++static const int tran_torch_duty_low2[TRAN_TORCH_TYPES] = { 6, 0 };
++static const int tran_torch_duty_max[TRAN_TORCH_TYPES] = { 7, 0 };
 +
 +static int tran_torch_val[TRAN_TORCH_TYPES];
 +static int tran_torch_active[TRAN_TORCH_TYPES];
@@ -74,11 +74,11 @@ index 548bcb3..04523e4 100644
 +		envp[0] = "TORCH=OFF";
 +	} else {
 +		if (val == 2)
-+			duty = TRAN_TORCH_DUTY_LOW2;
++			duty = tran_torch_duty_low2[type];
 +		else if (val >= 600 && val < 650)
-+			duty = min(val - 600, TRAN_TORCH_DUTY_MAX);
++			duty = min(val - 600, tran_torch_duty_max[type]);
 +		else
-+			duty = TRAN_TORCH_DUTY_LOW1;
++			duty = tran_torch_duty_low1[type];
 +
 +		if (!tran_torch_active[type]) {
 +			fdev->ops->flashlight_open();

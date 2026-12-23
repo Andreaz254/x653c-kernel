@@ -13,6 +13,13 @@ the stock image):
 - sub:   AVDD, DOVDD, DVDD regulators (public: AVDD and DVDD GPIOs)
 - main2: AVDD, DOVDD regulators, DVDD GPIO
 
+The sensor list starts exactly like the stock one (0 ov5695, 1 gc5025a,
+2 gc5035ff, 3 gc6153, 4 gc8034main): the camera HAL looks sensors up in
+its own copy of that list by the drv_idx SENSOR_FEATURE_SET_DRIVER
+returns, so any other order makes it load the wrong sensor's tuning
+(pink rear, green upside-down front). The two alternate front modules
+not fitted here keep their slots but are never probed.
+
 ---
 diff --git a/drivers/misc/mediatek/imgsensor/inc/kd_imgsensor.h b/drivers/misc/mediatek/imgsensor/inc/kd_imgsensor.h
 index e3ce5b2..6b42da7 100644
@@ -54,32 +61,59 @@ index e3ce5b2..6b42da7 100644
  #define SENSOR_DRVNAME_GC2366_MIPI_RAW          "gc2366_mipi_raw"
  #define SENSOR_DRVNAME_GC2035_YUV               "gc2035_yuv"
 diff --git a/drivers/misc/mediatek/imgsensor/src/common/v1/imgsensor_sensor_list.c b/drivers/misc/mediatek/imgsensor/src/common/v1/imgsensor_sensor_list.c
-index fa73d73..aecfcb2 100644
+index fa73d73..74ca059 100644
 --- a/drivers/misc/mediatek/imgsensor/src/common/v1/imgsensor_sensor_list.c
 +++ b/drivers/misc/mediatek/imgsensor/src/common/v1/imgsensor_sensor_list.c
-@@ -695,6 +695,22 @@ struct IMGSENSOR_INIT_FUNC_LIST kdSensorList[MAX_NUM_OF_SUPPORT_SENSOR] = {
- #endif
+@@ -13,6 +13,7 @@
  
- 	/*  ADD sensor driver before this line */
-+	/* X653C: Transsion module drivers */
-+#if defined(GC8034MAIN_MIPI_RAW)
-+	{GC8034MAIN_SENSOR_ID,
-+	SENSOR_DRVNAME_GC8034MAIN_MIPI_RAW,
-+	GC8034MAIN_MIPI_RAW_SensorInit},
-+#endif
+ #include "kd_imgsensor.h"
+ #include "imgsensor_sensor_list.h"
++#include "kd_imgsensor_errcode.h"
+ 
+ /* Add Sensor Init function here
+  * Note:
+@@ -22,7 +23,41 @@
+  * 2. This should be the same as
+  *     mediatek\custom\common\hal\imgsensor\src\sensorlist.cpp
+  */
++/*
++ * X653C: the camera HAL indexes its own sensor list (libcameracustom
++ * sensorlist.cpp) with the drv_idx that SENSOR_FEATURE_SET_DRIVER returns,
++ * so this list must start exactly like the stock kernel's:
++ *   0 ov5695, 1 gc5025a, 2 gc5035ff, 3 gc6153, 4 gc8034main.
++ * Otherwise the HAL loads another sensor's tuning (wrong colours) and
++ * orientation. gc5025a/gc5035ff are alternate front modules not fitted to
++ * this unit: their slots are kept but never probed (not in
++ * CONFIG_CUSTOM_KERNEL_IMGSENSOR).
++ */
++static UINT32 X653C_ABSENT_SensorInit(struct SENSOR_FUNCTION_STRUCT **pfFunc)
++{
++	if (pfFunc)
++		*pfFunc = NULL;
++	return ERROR_SENSOR_CONNECT_FAIL;
++}
++
+ struct IMGSENSOR_INIT_FUNC_LIST kdSensorList[MAX_NUM_OF_SUPPORT_SENSOR] = {
 +#if defined(OV5695_MIPI_RAW)
 +	{OV5695_SENSOR_ID,
 +	SENSOR_DRVNAME_OV5695_MIPI_RAW,
 +	OV5695_MIPI_RAW_SensorInit},
++	{0x5025, "gc5025a_mipi_raw", X653C_ABSENT_SensorInit},
++	{0x5036, "gc5035ff_mipi_raw", X653C_ABSENT_SensorInit},
 +#endif
 +#if defined(GC6153_SERIAL_YUV)
 +	{GC6153_SENSOR_ID,
 +	SENSOR_DRVNAME_GC6153_SERIAL_YUV,
 +	GC6153_SERIAL_YUV_SensorInit},
 +#endif
- 	{0, {0}, NULL}, /* end of list */
- };
- /* e_add new sensor driver here */
++#if defined(GC8034MAIN_MIPI_RAW)
++	{GC8034MAIN_SENSOR_ID,
++	SENSOR_DRVNAME_GC8034MAIN_MIPI_RAW,
++	GC8034MAIN_MIPI_RAW_SensorInit},
++#endif
+ 	/*IMX*/
+ #if defined(IMX499_MIPI_RAW)
+ 		{IMX499_SENSOR_ID,
 diff --git a/drivers/misc/mediatek/imgsensor/src/common/v1/imgsensor_sensor_list.h b/drivers/misc/mediatek/imgsensor/src/common/v1/imgsensor_sensor_list.h
 index 5ea9e5e..c01af5d 100644
 --- a/drivers/misc/mediatek/imgsensor/src/common/v1/imgsensor_sensor_list.h

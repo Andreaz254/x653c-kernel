@@ -23,11 +23,11 @@ index 2510433..3e27a72 100644
  	{0, 0, 0, "flashlights-lm3642", 0, 0},
  };
 +#elif defined(CONFIG_MTK_FLASHLIGHT_AW3644)
-+/* Infinix X653C (MT6761): one AW3644 on strobe_main, as on stock */
++/* Infinix X653C: one AW3644 as on stock; rear LED2 = main, front LED1 = sub */
 +const struct flashlight_device_id flashlight_id[] = {
 +	/* {TYPE, CT, PART, "NAME", CHANNEL, DECOUPLE} */
-+	{0, 0, 0, "flashlights-aw3644", 0, 0},
-+	{0, 1, 0, "flashlights-aw3644", 1, 0},
++	{0, 0, 0, "flashlights-aw3644", 1, 1},
++	{1, 0, 0, "flashlights-aw3644", 0, 1},
 +};
  #else
  const struct flashlight_device_id flashlight_id[] = {
