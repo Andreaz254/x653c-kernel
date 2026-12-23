@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build MediaTek connectivity modules (wmt_drv, bt_drv, wmt_chrdev_wifi,
-# wlan_drv_gen4m) against our kernel.
+# wlan_drv_gen4m, gps_drv, fmradio_drv) against our kernel.
 #
 # The stock /vendor/lib/modules/*.ko were built against Transsion's kernel,
 # whose core structs differ from the public source (223 symbol CRCs differ),
@@ -25,7 +25,7 @@ clone() { # <repo> <branch> <dir>
   [ -d "$SRC/$3" ] || git clone -q --depth=1 -b "$2" "$GH-$1" "$SRC/$3"
   echo "$3: $(git -C "$SRC/$3" rev-parse HEAD) ($2)"
 }
-for r in common bt-mt66xx; do clone $r "$BRANCH" $r; done
+for r in common bt-mt66xx gps fmradio; do clone $r "$BRANCH" $r; done
 # Wi-Fi pair from one branch: gen4m needs update_driver_loaded_status(),
 # which only the POBS wlan-adaptor exports
 clone wlan-adaptor "$WLAN_BRANCH" wlan-adaptor
@@ -75,6 +75,20 @@ wifi() {
   MODS="$MODS wlan-adaptor/wmt_chrdev_wifi gen4m/wlan_drv_gen4m"
 }
 wifi || echo "::warning::Wi-Fi modules failed to build"
+
+# GPS (/dev/stpgps) and FM radio (/dev/fm), both on top of wmt_drv. Vendor
+# init insmods both from /vendor/lib/modules. FM chip comes from the kernel
+# config (CONFIG_MTK_FM_CHIP="MT6631_FM", as stock).
+for m in gps:gps_drv fmradio:fmradio_drv; do
+  d=${m%%:*}
+  if make -C "$K" "${KARGS[@]}" M="$SRC/$d" TOP="$TOP" \
+      KBUILD_EXTRA_SYMBOLS="$SRC/common/Module.symvers" \
+      -j"$(nproc)" modules; then
+    MODS="$MODS $d/${m#*:}"
+  else
+    echo "::warning::$d module failed to build"
+  fi
+done
 
 for m in $MODS; do
   "${CROSS_COMPILE}strip" --strip-debug -o "$DEST/$(basename $m).ko" "$SRC/$m.ko"
