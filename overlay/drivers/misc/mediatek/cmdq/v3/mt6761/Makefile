@@ -13,6 +13,8 @@
 
 # drivers/cmdq
 
+MTK_PLATFORM := $(subst ",,$(CONFIG_MTK_PLATFORM))
+
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/cmdq/v3 \
              -I$(srctree)/drivers/misc/mediatek/cmdq/v3/inc/cmdq_sec_dr/ \
              -I$(srctree)/drivers/misc/mediatek/smi/ \

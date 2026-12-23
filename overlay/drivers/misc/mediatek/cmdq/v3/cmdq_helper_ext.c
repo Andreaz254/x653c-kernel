@@ -23,6 +23,11 @@
 #include <linux/irqchip/mtk-gic-extend.h>
 #include <linux/arm-smccc.h>
 #include <mt-plat/mtk_secure_api.h>
+#ifndef MTK_SIP_CMDQ_CONTROL
+/* not in this tree's mtk_secure_api.h; value from the newer drop */
+#define MTK_SIP_CMDQ_CONTROL \
+	(0x82000518 | MTK_SIP_SMC_AARCH_BIT)
+#endif
 
 #include "cmdq_helper_ext.h"
 #include "cmdq_record.h"

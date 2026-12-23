@@ -13,11 +13,8 @@
 
 # common driver code for CMDQ
 
-ifeq ($(CONFIG_MACH_MT6761),y)
-MTK_PLATFORM := mt6765
-else
-MTK_PLATFORM := $(CONFIG_MTK_PLATFORM)
-endif
+# X653C: this tree has its own (newer) mt6761 platform dir; do not borrow mt6765
+MTK_PLATFORM := $(subst ",,$(CONFIG_MTK_PLATFORM))
 
 ifeq ($(CONFIG_MACH_MT6779),y)
 ccflags-y += -DPMQOS_VERSION2
