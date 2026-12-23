@@ -1,0 +1,103 @@
+Subject: [PATCH] fingerprint: Chipone TEE driver, /proc/rlkdevinfo, SPI clock helpers
+
+The X653C has a Chipone fingerprint sensor (stock /proc/rlkdevinfo:
+[FINGERPRINT=chipone_tee]) used through the Microtrust TEE. The public source
+has none of the pieces, so the fingerprint HAL failed ("get_fingerprint_vendor
+fopen fail" / "Can't open fingerprint HW Module").
+
+- CHIPONE_FINGERPRINT: drivers/input/fingerprint/chipone_tee (overlay/).
+- TRAN_SYSTEM_DEVINFO: /proc/rlkdevinfo (overlay/), which the HAL reads to
+  choose its vendor library.
+- spi-mt65xx: export mt_spi_{enable,disable}_master_clk, which the TEE
+  fingerprint driver uses to keep the SPI clock on for the secure world.
+
+---
+diff --git a/drivers/input/fingerprint/Kconfig b/drivers/input/fingerprint/Kconfig
+index 026a194..1751353 100644
+--- a/drivers/input/fingerprint/Kconfig
++++ b/drivers/input/fingerprint/Kconfig
+@@ -41,5 +41,14 @@ config GOODIX_SENSOR_TYPE
+ 	  Must input sensor type, or default is GF316M GF318M GF3118M GF518M GF5118M GF516M GF816M
+ 	  GF3208 GF3206 GF3266 GF3288 GF5206 GF5216 GF5208
+ endif
++
++config CHIPONE_FINGERPRINT
++	bool "Chipone fingerprint (Microtrust TEE)"
++	default n
++	help
++	  Chipone ICNT fingerprint sensor driver for the Microtrust TEE
++	  (fpsensor_spi_tee v1.23.1), as fitted to the Infinix X653C.
++	  Creates /dev/fpsensor for the vendor fingerprint HAL.
++
+ endif
+ endmenu
+diff --git a/drivers/input/fingerprint/Makefile b/drivers/input/fingerprint/Makefile
+index 6e51e65..4122a79 100644
+--- a/drivers/input/fingerprint/Makefile
++++ b/drivers/input/fingerprint/Makefile
+@@ -4,3 +4,4 @@
+ 
+ obj-$(CONFIG_GOODIX_FINGERPRINT) += goodix/
+ obj-$(CONFIG_FPC_FINGERPRINT) += fpc/
++obj-$(CONFIG_CHIPONE_FINGERPRINT) += chipone_tee/
+diff --git a/drivers/misc/mediatek/Kconfig b/drivers/misc/mediatek/Kconfig
+index 1d03520..959bc9a 100644
+--- a/drivers/misc/mediatek/Kconfig
++++ b/drivers/misc/mediatek/Kconfig
+@@ -527,4 +527,12 @@ config MTK_DM_VERITY_OFF
+ 	bool "Disable dm-verity"
+ 	default n
+ 
++config TRAN_SYSTEM_DEVINFO
++	bool "Transsion /proc/rlkdevinfo"
++	default n
++	help
++	  /proc/rlkdevinfo lists fitted parts (LCM, cameras, sensors,
++	  fingerprint). Transsion vendor HALs read it, e.g. the fingerprint
++	  HAL picks its vendor library from the FINGERPRINT line.
++
+ endmenu    # Misc
+diff --git a/drivers/misc/mediatek/Makefile b/drivers/misc/mediatek/Makefile
+index b9d3d6a..6e411d8 100644
+--- a/drivers/misc/mediatek/Makefile
++++ b/drivers/misc/mediatek/Makefile
+@@ -154,3 +154,6 @@ obj-$(CONFIG_MTK_PERF_TRACKER) += perf/
+ 
+ #io boost
+ obj-y += io_boost/
++
++# X653C: Transsion hardware-info file
++obj-$(CONFIG_TRAN_SYSTEM_DEVINFO) += rlkdevinfo/
+diff --git a/drivers/spi/spi-mt65xx.c b/drivers/spi/spi-mt65xx.c
+index 4cf38c8..6673e62 100644
+--- a/drivers/spi/spi-mt65xx.c
++++ b/drivers/spi/spi-mt65xx.c
+@@ -1045,6 +1045,28 @@ static struct platform_driver mtk_spi_driver = {
+ 	.remove = mtk_spi_remove,
+ };
+ 
++/*
++ * X653C: let a TEE fingerprint driver keep the SPI clock on while the
++ * secure world talks to the sensor (stock MTK kernels export these).
++ */
++void mt_spi_enable_master_clk(struct spi_device *spidev)
++{
++	struct mtk_spi *mdata = spi_master_get_devdata(spidev->master);
++	int ret = clk_prepare_enable(mdata->spi_clk);
++
++	if (ret < 0)
++		dev_err(&spidev->dev, "failed to enable spi_clk (%d)\n", ret);
++}
++EXPORT_SYMBOL(mt_spi_enable_master_clk);
++
++void mt_spi_disable_master_clk(struct spi_device *spidev)
++{
++	struct mtk_spi *mdata = spi_master_get_devdata(spidev->master);
++
++	clk_disable_unprepare(mdata->spi_clk);
++}
++EXPORT_SYMBOL(mt_spi_disable_master_clk);
++
+ module_platform_driver(mtk_spi_driver);
+ 
+ MODULE_DESCRIPTION("MTK SPI Controller driver");
