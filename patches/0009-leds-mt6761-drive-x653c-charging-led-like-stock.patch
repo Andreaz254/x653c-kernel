@@ -1,0 +1,57 @@
+Subject: [PATCH] leds: mt6761: drive the X653C charging LED like stock
+
+The blue notification/charging LED (PMIC ISINK1) behaved inverted: lit while
+the screen was on, dark when Android lit it at screen off. Stock's
+mt_brightness_set_pmic writes ISINK_CH1_EN inverted (level ? 0 : 1), and both
+it and mt_led_blink_pmic use step 0 (4 mA) and set CHRIND_EN_SEL=1. Do the
+same. (leds/mt6761 is a link to mt6765 in this tree.)
+
+---
+ok
+diff --git a/drivers/misc/mediatek/leds/mt6765/mtk_leds.c b/drivers/misc/mediatek/leds/mt6765/mtk_leds.c
+index ed2caf129..c5c1bca1e 100644
+--- a/drivers/misc/mediatek/leds/mt6765/mtk_leds.c
++++ b/drivers/misc/mediatek/leds/mt6765/mtk_leds.c
+@@ -603,13 +603,15 @@ int mt_led_blink_pmic(enum mt65xx_led_pmic pmic_type, struct nled_setting *led)
+ 		pmic_set_register_value(PMIC_ISINK_CH1_EN, NLED_OFF);
+ 		pmic_set_register_value(PMIC_RG_DRV_ISINK1_CK_PDN, 0);
+ 		pmic_set_register_value(PMIC_ISINK_CH1_MODE, ISINK_PWM_MODE);
+-		pmic_set_register_value(PMIC_ISINK_CH1_STEP, ISINK_3);
++		pmic_set_register_value(PMIC_ISINK_CH1_STEP, ISINK_0); /* X653C: as stock */
+ 		pmic_set_register_value(PMIC_ISINK_DIM1_DUTY, duty);
+ 		pmic_set_register_value(PMIC_ISINK_DIM1_FSEL,
+ 			pmic_freqsel_array[time_index]);
+ 		pmic_set_register_value(PMIC_ISINK_CH1_BIAS_EN, NLED_ON);
+ 		pmic_set_register_value(PMIC_ISINK_CHOP1_EN, NLED_ON);
+ 		pmic_set_register_value(PMIC_ISINK_CH1_EN, NLED_ON);
++		/* X653C: software control of the charge indicator, as stock */
++		pmic_set_register_value(PMIC_CHRIND_EN_SEL, 1);
+ 		break;
+ #endif
+ 	default:
+@@ -780,15 +782,22 @@ int mt_brightness_set_pmic(enum mt65xx_led_pmic pmic_type, u32 level, u32 div)
+ 		pmic_set_register_value(PMIC_RG_DRV_128K_CK_PDN, 0x0);
+ 		pmic_set_register_value(PMIC_RG_DRV_ISINK1_CK_PDN, 0);
+ 		pmic_set_register_value(PMIC_ISINK_CH1_MODE, ISINK_PWM_MODE);
+-		pmic_set_register_value(PMIC_ISINK_CH1_STEP, ISINK_3);
++		pmic_set_register_value(PMIC_ISINK_CH1_STEP, ISINK_0); /* X653C: as stock */
+ 		pmic_set_register_value(PMIC_ISINK_DIM1_DUTY, 255);
+ 		pmic_set_register_value(PMIC_ISINK_DIM1_FSEL, ISINK_128K_500HZ);
+ 		pmic_set_register_value(PMIC_ISINK_CH1_BIAS_EN, NLED_ON);
+ 		pmic_set_register_value(PMIC_ISINK_CHOP1_EN, NLED_ON);
++		/*
++		 * X653C: stock writes the enable bit inverted (level ? 0 : 1).
++		 * Without this the LED was lit while Android asked for off
++		 * (screen on) and dark when it asked for on (screen off).
++		 */
+ 		if (level)
+-			pmic_set_register_value(PMIC_ISINK_CH1_EN, NLED_ON);
+-		else
+ 			pmic_set_register_value(PMIC_ISINK_CH1_EN, NLED_OFF);
++		else
++			pmic_set_register_value(PMIC_ISINK_CH1_EN, NLED_ON);
++		/* X653C: software control of the charge indicator, as stock */
++		pmic_set_register_value(PMIC_CHRIND_EN_SEL, 1);
+ #endif
+ 		mutex_unlock(&leds_pmic_mutex);
+ 		return 0;

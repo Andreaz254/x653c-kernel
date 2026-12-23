@@ -25,7 +25,10 @@ clone() { # <repo> <branch> <dir>
   [ -d "$SRC/$3" ] || git clone -q --depth=1 -b "$2" "$GH-$1" "$SRC/$3"
   echo "$3: $(git -C "$SRC/$3" rev-parse HEAD) ($2)"
 }
-for r in common bt-mt66xx wlan-adaptor; do clone $r "$BRANCH" $r; done
+for r in common bt-mt66xx; do clone $r "$BRANCH" $r; done
+# Wi-Fi pair from one branch: gen4m needs update_driver_loaded_status(),
+# which only the POBS wlan-adaptor exports
+clone wlan-adaptor "$WLAN_BRANCH" wlan-adaptor
 clone wlan-core-gen4m "$WLAN_BRANCH" gen4m
 
 # wlan-adaptor includes $(TOP)/vendor/mediatek/kernel_modules/connectivity/common
