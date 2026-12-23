@@ -1,0 +1,22 @@
+Subject: [PATCH] cmdq: build the MDP ioctl layer (drivers/misc/mediatek/mdp)
+
+The stock vendor libdpframework submits MDP jobs with CMDQ ioctls 20-24
+(ASYNC_EXEC/ASYNC_WAIT/readback slots), which the public CMDQ v3 lacks
+("[CMDQ][ERR]unrecognized ioctl 0x41487814"), so camera preview failed in
+P2 ("DpIspStream: set source port failed"). overlay/ carries the newer CMDQ
+v3 + mdp/ from a 4.9 MT6765 tree (same functions as the stock image);
+this builds mdp/.
+
+---
+diff --git a/drivers/misc/mediatek/Makefile b/drivers/misc/mediatek/Makefile
+index b9d3d6a..8b00445 100644
+--- a/drivers/misc/mediatek/Makefile
++++ b/drivers/misc/mediatek/Makefile
+@@ -111,6 +111,7 @@ obj-$(CONFIG_MEDIATEK_SOLUTION)	+= aee/
+ obj-$(CONFIG_MTK_MLOG) += mlog/
+ obj-y += cameraisp/
+ obj-$(CONFIG_MTK_CMDQ) += cmdq/
++obj-$(CONFIG_MTK_CMDQ) += mdp/
+ obj-$(CONFIG_MTK_CMDQ_TAB) += cmdq/
+ obj-$(CONFIG_MTK_CQDMA) += cqdma/
+ obj-$(CONFIG_MTK_LCM) += lcm/
