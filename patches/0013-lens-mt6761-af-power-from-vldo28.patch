@@ -1,0 +1,21 @@
+Subject: [PATCH] lens: power the MT6761 autofocus VCM from VLDO28
+
+The X653C has no "vcamaf" regulator; the rear camera's VCM (DW9714 on
+i2c 2-000c) is fed from VLDO28. The stock kernel takes "vldo28" here
+(Transsion CONFIG_TRAN_AF_USE_VLDO28), as MT6765 does upstream.
+
+---
+diff --git a/drivers/misc/mediatek/lens/main/main_lens.c b/drivers/misc/mediatek/lens/main/main_lens.c
+index 557fb2a..9af2c97 100644
+--- a/drivers/misc/mediatek/lens/main/main_lens.c
++++ b/drivers/misc/mediatek/lens/main/main_lens.c
+@@ -171,7 +171,8 @@ void AFRegulatorCtrl(int Stage)
+ 				kd_node = lens_device->of_node;
+ 				lens_device->of_node = node;
+ 
+-				#if defined(CONFIG_MACH_MT6765)
++				/* X653C: the VCM is fed from VLDO28, as on stock */
++				#if defined(CONFIG_MACH_MT6765) || defined(CONFIG_MACH_MT6761)
+ 				regVCAMAF =
+ 					regulator_get(lens_device, "vldo28");
+ 				#else
