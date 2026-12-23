@@ -1,0 +1,184 @@
+Subject: [PATCH] imgsensor: register the X653C camera modules
+
+The X653C uses Transsion camera modules whose drivers are not in the public
+source: gc8034main_mipi_raw (rear, id 0x8045), ov5695_mipi_raw (front,
+0x5695) and gc6153_serial_yuv (depth helper, 0x6153). Without them the camera
+HAL found no sensor (camera provider: 0 devices), so no camera and no torch.
+
+The drivers are in overlay/ (src/common/v1/*). This adds their ids and names,
+the sensor-list entries, and the power sequences and rail mapping of the
+stock kernel (sensor_power_sequence / imgsensor_custom_config decoded from
+the stock image):
+- main:  AVDD, DOVDD, DVDD regulators (public table had DVDD on a GPIO)
+- sub:   AVDD, DOVDD, DVDD regulators (public: AVDD and DVDD GPIOs)
+- main2: AVDD, DOVDD regulators, DVDD GPIO
+
+---
+diff --git a/drivers/misc/mediatek/imgsensor/inc/kd_imgsensor.h b/drivers/misc/mediatek/imgsensor/inc/kd_imgsensor.h
+index e3ce5b2..6b42da7 100644
+--- a/drivers/misc/mediatek/imgsensor/inc/kd_imgsensor.h
++++ b/drivers/misc/mediatek/imgsensor/inc/kd_imgsensor.h
+@@ -180,6 +180,7 @@
+ #define OV8825_SENSOR_ID                        0x8825
+ #define OV7675_SENSOR_ID                        0x7673
+ #define OV5693_SENSOR_ID                        0x5690
++#define OV5695_SENSOR_ID                        0x5695
+ #define OV5670MIPI_SENSOR_ID                    0x5670
+ #define OV5670MIPI_SENSOR_ID_2                  (0x5670+010000)
+ #define OV2281MIPI_SENSOR_ID                    0x5670
+@@ -283,6 +284,9 @@
+ #define MT9P017MIPI_SENSOR_ID                   0x4800
+ #define MT9T113MIPI_SENSOR_ID                   0x4680
+ /*GC*/
++/* X653C (Transsion): ids as reported by the stock drivers */
++#define GC8034MAIN_SENSOR_ID                    0x8045
++#define GC6153_SENSOR_ID                        0x6153
+ #define GC2365_SENSOR_ID                        0x2365
+ #define GC2366_SENSOR_ID                        0x2366
+ #define GC2355_SENSOR_ID                        0x2355
+@@ -390,6 +394,7 @@
+ #define SENSOR_DRVNAME_OV8825_MIPI_RAW          "ov8825_mipi_raw"
+ #define SENSOR_DRVNAME_OV7675_YUV               "ov7675_yuv"
+ #define SENSOR_DRVNAME_OV5693_MIPI_RAW          "ov5693_mipi_raw"
++#define SENSOR_DRVNAME_OV5695_MIPI_RAW          "ov5695_mipi_raw"
+ #define SENSOR_DRVNAME_OV5670_MIPI_RAW          "ov5670_mipi_raw"
+ #define SENSOR_DRVNAME_OV5670_MIPI_RAW_2        "ov5670_mipi_raw_2"
+ #define SENSOR_DRVNAME_OV2281_MIPI_RAW          "ov2281_mipi_raw"
+@@ -470,6 +475,8 @@
+ #define SENSOR_DRVNAME_MT9V113_YUV              "mt9v113_yuv"
+ #define SENSOR_DRVNAME_MT9T113_MIPI_YUV         "mt9t113_mipi_yuv"
+ /*GC*/
++#define SENSOR_DRVNAME_GC8034MAIN_MIPI_RAW      "gc8034main_mipi_raw"
++#define SENSOR_DRVNAME_GC6153_SERIAL_YUV        "gc6153_serial_yuv"
+ #define SENSOR_DRVNAME_GC2365_MIPI_RAW          "gc2365_mipi_raw"
+ #define SENSOR_DRVNAME_GC2366_MIPI_RAW          "gc2366_mipi_raw"
+ #define SENSOR_DRVNAME_GC2035_YUV               "gc2035_yuv"
+diff --git a/drivers/misc/mediatek/imgsensor/src/common/v1/imgsensor_sensor_list.c b/drivers/misc/mediatek/imgsensor/src/common/v1/imgsensor_sensor_list.c
+index fa73d73..aecfcb2 100644
+--- a/drivers/misc/mediatek/imgsensor/src/common/v1/imgsensor_sensor_list.c
++++ b/drivers/misc/mediatek/imgsensor/src/common/v1/imgsensor_sensor_list.c
+@@ -695,6 +695,22 @@ struct IMGSENSOR_INIT_FUNC_LIST kdSensorList[MAX_NUM_OF_SUPPORT_SENSOR] = {
+ #endif
+ 
+ 	/*  ADD sensor driver before this line */
++	/* X653C: Transsion module drivers */
++#if defined(GC8034MAIN_MIPI_RAW)
++	{GC8034MAIN_SENSOR_ID,
++	SENSOR_DRVNAME_GC8034MAIN_MIPI_RAW,
++	GC8034MAIN_MIPI_RAW_SensorInit},
++#endif
++#if defined(OV5695_MIPI_RAW)
++	{OV5695_SENSOR_ID,
++	SENSOR_DRVNAME_OV5695_MIPI_RAW,
++	OV5695_MIPI_RAW_SensorInit},
++#endif
++#if defined(GC6153_SERIAL_YUV)
++	{GC6153_SENSOR_ID,
++	SENSOR_DRVNAME_GC6153_SERIAL_YUV,
++	GC6153_SERIAL_YUV_SensorInit},
++#endif
+ 	{0, {0}, NULL}, /* end of list */
+ };
+ /* e_add new sensor driver here */
+diff --git a/drivers/misc/mediatek/imgsensor/src/common/v1/imgsensor_sensor_list.h b/drivers/misc/mediatek/imgsensor/src/common/v1/imgsensor_sensor_list.h
+index 5ea9e5e..c01af5d 100644
+--- a/drivers/misc/mediatek/imgsensor/src/common/v1/imgsensor_sensor_list.h
++++ b/drivers/misc/mediatek/imgsensor/src/common/v1/imgsensor_sensor_list.h
+@@ -101,6 +101,9 @@ UINT32 S5K3P3SX_MIPI_RAW_SensorInit(struct SENSOR_FUNCTION_STRUCT **pfFunc);
+ UINT32 S5K2X8_MIPI_RAW_SensorInit(struct SENSOR_FUNCTION_STRUCT **pfFunc);
+ UINT32 S5K3M2_MIPI_RAW_SensorInit(struct SENSOR_FUNCTION_STRUCT **pfFunc);
+ UINT32 S5K4E6_MIPI_RAW_SensorInit(struct SENSOR_FUNCTION_STRUCT **pfFunc);
++UINT32 GC8034MAIN_MIPI_RAW_SensorInit(struct SENSOR_FUNCTION_STRUCT **pfFunc);
++UINT32 OV5695_MIPI_RAW_SensorInit(struct SENSOR_FUNCTION_STRUCT **pfFunc);
++UINT32 GC6153_SERIAL_YUV_SensorInit(struct SENSOR_FUNCTION_STRUCT **pfFunc);
+ UINT32 S5K3H2YX_MIPI_RAW_SensorInit(struct SENSOR_FUNCTION_STRUCT **pfFunc);
+ UINT32 S5K3H7Y_MIPI_RAW_SensorInit(struct SENSOR_FUNCTION_STRUCT **pfFunc);
+ UINT32 S5K4H5YC_MIPI_RAW_SensorInit(struct SENSOR_FUNCTION_STRUCT **pfFunc);
+diff --git a/drivers/misc/mediatek/imgsensor/src/mt6761/camera_hw/imgsensor_cfg_table.c b/drivers/misc/mediatek/imgsensor/src/mt6761/camera_hw/imgsensor_cfg_table.c
+index 2c8455e..94ec872 100644
+--- a/drivers/misc/mediatek/imgsensor/src/mt6761/camera_hw/imgsensor_cfg_table.c
++++ b/drivers/misc/mediatek/imgsensor/src/mt6761/camera_hw/imgsensor_cfg_table.c
+@@ -38,7 +38,7 @@ struct IMGSENSOR_HW_CFG imgsensor_custom_config[] = {
+ 			{IMGSENSOR_HW_ID_MCLK, IMGSENSOR_HW_PIN_MCLK},
+ 			{IMGSENSOR_HW_ID_REGULATOR, IMGSENSOR_HW_PIN_AVDD},
+ 			{IMGSENSOR_HW_ID_REGULATOR, IMGSENSOR_HW_PIN_DOVDD},
+-			{IMGSENSOR_HW_ID_GPIO, IMGSENSOR_HW_PIN_DVDD},
++			{IMGSENSOR_HW_ID_REGULATOR, IMGSENSOR_HW_PIN_DVDD}, /* X653C: vcamd */
+ 			{IMGSENSOR_HW_ID_GPIO, IMGSENSOR_HW_PIN_PDN},
+ 			{IMGSENSOR_HW_ID_GPIO, IMGSENSOR_HW_PIN_RST},
+ 			{IMGSENSOR_HW_ID_NONE, IMGSENSOR_HW_PIN_NONE},
+@@ -49,9 +49,9 @@ struct IMGSENSOR_HW_CFG imgsensor_custom_config[] = {
+ 		IMGSENSOR_I2C_DEV_1,
+ 		{
+ 			{IMGSENSOR_HW_ID_MCLK, IMGSENSOR_HW_PIN_MCLK},
+-			{IMGSENSOR_HW_ID_GPIO, IMGSENSOR_HW_PIN_AVDD},
++			{IMGSENSOR_HW_ID_REGULATOR, IMGSENSOR_HW_PIN_AVDD}, /* X653C: vcama_sub */
+ 			{IMGSENSOR_HW_ID_REGULATOR, IMGSENSOR_HW_PIN_DOVDD},
+-			{IMGSENSOR_HW_ID_GPIO, IMGSENSOR_HW_PIN_DVDD},
++			{IMGSENSOR_HW_ID_REGULATOR, IMGSENSOR_HW_PIN_DVDD}, /* X653C: vcamd_sub */
+ 			{IMGSENSOR_HW_ID_GPIO, IMGSENSOR_HW_PIN_PDN},
+ 			{IMGSENSOR_HW_ID_GPIO, IMGSENSOR_HW_PIN_RST},
+ 			{IMGSENSOR_HW_ID_NONE, IMGSENSOR_HW_PIN_NONE},
+@@ -62,9 +62,9 @@ struct IMGSENSOR_HW_CFG imgsensor_custom_config[] = {
+ 		IMGSENSOR_I2C_DEV_2,
+ 		{
+ 			{IMGSENSOR_HW_ID_MCLK, IMGSENSOR_HW_PIN_MCLK},
+-			{IMGSENSOR_HW_ID_GPIO, IMGSENSOR_HW_PIN_AVDD},
++			{IMGSENSOR_HW_ID_REGULATOR, IMGSENSOR_HW_PIN_AVDD}, /* X653C: vcama_main2 */
+ 			{IMGSENSOR_HW_ID_REGULATOR, IMGSENSOR_HW_PIN_DOVDD},
+-			{IMGSENSOR_HW_ID_REGULATOR, IMGSENSOR_HW_PIN_DVDD},
++			{IMGSENSOR_HW_ID_GPIO, IMGSENSOR_HW_PIN_DVDD},
+ 			{IMGSENSOR_HW_ID_GPIO, IMGSENSOR_HW_PIN_PDN},
+ 			{IMGSENSOR_HW_ID_GPIO, IMGSENSOR_HW_PIN_RST},
+ 			{IMGSENSOR_HW_ID_NONE, IMGSENSOR_HW_PIN_NONE},
+@@ -134,6 +134,50 @@ struct IMGSENSOR_HW_POWER_SEQ platform_power_sequence[] = {
+ 
+ /* Legacy design */
+ struct IMGSENSOR_HW_POWER_SEQ sensor_power_sequence[] = {
++	/* X653C: power sequences of the stock kernel (Transsion modules) */
++#if defined(GC8034MAIN_MIPI_RAW)
++	{
++		SENSOR_DRVNAME_GC8034MAIN_MIPI_RAW,
++		{
++			{PDN, Vol_Low, 0},
++			{RST, Vol_Low, 0},
++			{DOVDD, Vol_1800, 1},
++			{DVDD, Vol_1200, 1},
++			{AVDD, Vol_2800, 1},
++			{SensorMCLK, Vol_High, 1},
++			{PDN, Vol_High, 0},
++			{RST, Vol_High, 5},
++			{PDN, Vol_High, 0}
++		},
++	},
++#endif
++#if defined(OV5695_MIPI_RAW)
++	{
++		SENSOR_DRVNAME_OV5695_MIPI_RAW,
++		{
++			{SensorMCLK, Vol_High, 0},
++			{RST, Vol_Low, 1},
++			{AVDD, Vol_2800, 1},
++			{DOVDD, Vol_1800, 1},
++			{DVDD, Vol_1200, 1},
++			{RST, Vol_High, 5}
++		},
++	},
++#endif
++#if defined(GC6153_SERIAL_YUV)
++	{
++		SENSOR_DRVNAME_GC6153_SERIAL_YUV,
++		{
++			{PDN, Vol_High, 1},
++			{AVDD, Vol_2800, 1, Vol_Low, 1},
++			{DOVDD, Vol_1800, 1},
++			{SensorMCLK, Vol_High, 1},
++			{PDN, Vol_Low, 1, Vol_High, 0},
++			{PDN, Vol_High, 1},
++			{PDN, Vol_Low, 1}
++		},
++	},
++#endif
+ #if defined(IMX499_MIPI_RAW)
+ 	{
+ 		SENSOR_DRVNAME_IMX499_MIPI_RAW,
