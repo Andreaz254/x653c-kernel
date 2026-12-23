@@ -1,0 +1,54 @@
+Subject: [PATCH] Torch: register the AW3644; charging LED: set state at probe
+
+Torch: flashlight-device.c has no device table for MT6761, so it fell back
+to "flashlights-none". The AW3644 probed and bound on I2C 6-0063, but
+flashlight_dev_register() found no matching entry, so the flashlight core
+had no device (empty flashlight_capability) and the camera HAL could not
+use it. Add an AW3644 table (type 0, ct 0/1, part 0) when the driver is
+enabled.
+
+Charging LED: the LED class caches the level (zeroed at probe) and skips
+writes that do not change it. Android's first write at boot is 0 (screen
+on), so it never reached the PMIC, and the LED kept the bootloader's
+setting until the screen was toggled once. Program level 0 for PMIC LEDs
+(not the backlight) right after registering them.
+
+---
+diff --git a/drivers/misc/mediatek/flashlight/flashlight-device.c b/drivers/misc/mediatek/flashlight/flashlight-device.c
+index 2510433..3e27a72 100644
+--- a/drivers/misc/mediatek/flashlight/flashlight-device.c
++++ b/drivers/misc/mediatek/flashlight/flashlight-device.c
+@@ -70,6 +70,13 @@ const struct flashlight_device_id flashlight_id[] = {
+ 	/* {TYPE, CT, PART, "NAME", CHANNEL, DECOUPLE} */
+ 	{0, 0, 0, "flashlights-lm3642", 0, 0},
+ };
++#elif defined(CONFIG_MTK_FLASHLIGHT_AW3644)
++/* Infinix X653C (MT6761): one AW3644 on strobe_main, as on stock */
++const struct flashlight_device_id flashlight_id[] = {
++	/* {TYPE, CT, PART, "NAME", CHANNEL, DECOUPLE} */
++	{0, 0, 0, "flashlights-aw3644", 0, 0},
++	{0, 1, 0, "flashlights-aw3644", 1, 0},
++};
+ #else
+ const struct flashlight_device_id flashlight_id[] = {
+ 	/* {TYPE, CT, PART, "NAME", CHANNEL, DECOUPLE} */
+diff --git a/drivers/misc/mediatek/leds/mtk_leds_drv.c b/drivers/misc/mediatek/leds/mtk_leds_drv.c
+index 3916b61..93a5513 100644
+--- a/drivers/misc/mediatek/leds/mtk_leds_drv.c
++++ b/drivers/misc/mediatek/leds/mtk_leds_drv.c
+@@ -672,6 +672,15 @@ static int mt65xx_leds_probe(struct platform_device *pdev)
+ 		INIT_WORK(&g_leds_data[i]->work, mt_mt65xx_led_work);
+ 
+ 		ret = led_classdev_register(&pdev->dev, &g_leds_data[i]->cdev);
++		/*
++		 * X653C: the class caches level (starts at 0) and skips writes that
++		 * do not change it, so Android's first "0" at boot never reached
++		 * the PMIC and the charging LED kept the bootloader's state until the
++		 * screen was toggled once. Program the off state now.
++		 */
++		if (!ret && cust_led_list[i].mode == MT65XX_LED_MODE_PMIC &&
++		    strcmp(cust_led_list[i].name, "lcd-backlight"))
++			mt65xx_led_set_cust(&cust_led_list[i], 0);
+ 		#if 0
+ 		if (strcmp(g_leds_data[i]->cdev.name, "lcd-backlight") == 0) {
+ 			rc = device_create_file(g_leds_data[i]->cdev.dev,
