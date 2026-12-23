@@ -1,0 +1,176 @@
+Subject: [PATCH] flashlight: Transsion torch sysfs for the SystemUI tile
+
+The X653C SystemUI flashlight tile writes /sys/class/torch/torch/torch_level
+(and sub_torch/sub_torch_level) instead of using the camera HAL torch API:
+"getIsBackTorchON ... /sys/class/torch/torch/torch_level (No such file)".
+The stock kernel has these classes in flashlight-core (rgt_torch_level_init,
+torch_level_store -> sysfs_strobe_store). Recreate them with the stock
+behaviour: driver init, decoupled scenario, no timeout, stock torch duties.
+
+---
+diff --git a/drivers/misc/mediatek/flashlight/flashlight-core.c b/drivers/misc/mediatek/flashlight/flashlight-core.c
+index 548bcb3..04523e4 100644
+--- a/drivers/misc/mediatek/flashlight/flashlight-core.c
++++ b/drivers/misc/mediatek/flashlight/flashlight-core.c
+@@ -1530,6 +1530,153 @@ static DEVICE_ATTR_RW(flashlight_sw_disable);
+ /******************************************************************************
+  * Platform device and driver
+  *****************************************************************************/
++/******************************************************************************
++ * X653C: Transsion torch sysfs, as in the stock kernel
++ *
++ * SystemUI's flashlight tile (AllDegreeFlashlightTile) does not go through
++ * the camera HAL: it writes /sys/class/torch/torch/torch_level (rear LED)
++ * and /sys/class/sub_torch/sub_torch/sub_torch_level (front), and reads
++ * them back for the tile state. The vendor init chmods them 0666.
++ *   0 off, 1 low (duty 2), 2 high (duty 6), 600..649 duty (val - 600),
++ *   other values: on at the low duty.
++ * Duties are the stock values (torch range of the AW3644, < 8).
++ *****************************************************************************/
++#define TRAN_TORCH_TYPES	2
++#define TRAN_TORCH_DUTY_LOW1	2
++#define TRAN_TORCH_DUTY_LOW2	6
++#define TRAN_TORCH_DUTY_MAX	7
++
++static int tran_torch_val[TRAN_TORCH_TYPES];
++static int tran_torch_active[TRAN_TORCH_TYPES];
++static struct class *tran_torch_class[TRAN_TORCH_TYPES];
++static struct device *tran_torch_dev[TRAN_TORCH_TYPES];
++
++static int tran_torch_ioctl(struct flashlight_dev *fdev,
++		unsigned int cmd, int val)
++{
++	struct flashlight_dev_arg fl_dev_arg;
++
++	fl_dev_arg.channel = fdev->dev_id.channel;
++	fl_dev_arg.arg = val;
++	return fdev->ops->flashlight_ioctl(cmd, (unsigned long)&fl_dev_arg);
++}
++
++static void tran_torch_set(struct device *dev, int type, int val)
++{
++	struct flashlight_dev *fdev;
++	char *envp[2] = { NULL, NULL };
++	int duty;
++
++	mutex_lock(&fl_mutex);
++	fdev = flashlight_find_dev_by_index(type, 0);
++	if (!fdev || !fdev->ops) {
++		mutex_unlock(&fl_mutex);
++		pr_info("torch(%d): no flashlight device\n", type);
++		return;
++	}
++
++	if (val <= 0) {
++		if (tran_torch_active[type]) {
++			fl_enable(fdev, 0);
++			tran_torch_ioctl(fdev, FLASH_IOC_SET_SCENARIO,
++					FLASHLIGHT_SCENARIO_DECOUPLE);
++			fdev->ops->flashlight_set_driver(0);
++			fdev->ops->flashlight_release();
++			tran_torch_active[type] = 0;
++		}
++		val = 0;
++		envp[0] = "TORCH=OFF";
++	} else {
++		if (val == 2)
++			duty = TRAN_TORCH_DUTY_LOW2;
++		else if (val >= 600 && val < 650)
++			duty = min(val - 600, TRAN_TORCH_DUTY_MAX);
++		else
++			duty = TRAN_TORCH_DUTY_LOW1;
++
++		if (!tran_torch_active[type]) {
++			fdev->ops->flashlight_open();
++			fdev->ops->flashlight_set_driver(1);
++			/* decoupled: drive this channel alone, keep it on */
++			tran_torch_ioctl(fdev, FLASH_IOC_SET_SCENARIO,
++					FLASHLIGHT_SCENARIO_CAMERA |
++					FLASHLIGHT_SCENARIO_DECOUPLE);
++			tran_torch_ioctl(fdev, FLASH_IOC_SET_TIME_OUT_TIME_MS, 0);
++			tran_torch_active[type] = 1;
++		}
++		fl_set_level(fdev, duty);
++		fl_enable(fdev, 1);
++		envp[0] = (val == 2) ? "TORCH=LOW2" : "TORCH=LOW1";
++	}
++	tran_torch_val[type] = val;
++	mutex_unlock(&fl_mutex);
++
++	pr_info("torch(%d) = %d\n", type, val);
++	kobject_uevent_env(&dev->kobj, KOBJ_CHANGE, envp);
++}
++
++static ssize_t tran_torch_store(struct device *dev, int type,
++		const char *buf, size_t size)
++{
++	int val;
++
++	if (kstrtoint(buf, 10, &val))
++		return -EINVAL;
++	tran_torch_set(dev, type, val);
++	return size;
++}
++
++static ssize_t torch_level_show(struct device *dev,
++		struct device_attribute *attr, char *buf)
++{
++	return sprintf(buf, "%u\n", tran_torch_val[0]);
++}
++
++static ssize_t torch_level_store(struct device *dev,
++		struct device_attribute *attr, const char *buf, size_t size)
++{
++	return tran_torch_store(dev, 0, buf, size);
++}
++static DEVICE_ATTR_RW(torch_level);
++
++static ssize_t sub_torch_level_show(struct device *dev,
++		struct device_attribute *attr, char *buf)
++{
++	return sprintf(buf, "%u\n", tran_torch_val[1]);
++}
++
++static ssize_t sub_torch_level_store(struct device *dev,
++		struct device_attribute *attr, const char *buf, size_t size)
++{
++	return tran_torch_store(dev, 1, buf, size);
++}
++static DEVICE_ATTR_RW(sub_torch_level);
++
++static void tran_torch_init(void)
++{
++	static const char * const names[TRAN_TORCH_TYPES] = {
++		"torch", "sub_torch" };
++	struct device_attribute *attrs[TRAN_TORCH_TYPES] = {
++		&dev_attr_torch_level, &dev_attr_sub_torch_level };
++	int i;
++
++	for (i = 0; i < TRAN_TORCH_TYPES; i++) {
++		tran_torch_class[i] = class_create(THIS_MODULE, names[i]);
++		if (IS_ERR(tran_torch_class[i])) {
++			pr_info("Failed to create class %s\n", names[i]);
++			continue;
++		}
++		tran_torch_dev[i] = device_create(tran_torch_class[i], NULL,
++				0, NULL, names[i]);
++		if (IS_ERR_OR_NULL(tran_torch_dev[i])) {
++			pr_info("Failed to create device %s\n", names[i]);
++			continue;
++		}
++		if (device_create_file(tran_torch_dev[i], attrs[i]))
++			pr_info("Failed to create %s level file\n", names[i]);
++	}
++}
++
+ static struct class *flashlight_class;
+ static struct device *flashlight_device;
+ static dev_t flashlight_devno;
+@@ -1647,6 +1794,7 @@ static int flashlight_probe(struct platform_device *dev)
+ 
+ 	/* init flashlight */
+ 	fl_init();
++	tran_torch_init();
+ 
+ 	pr_debug("Probe done\n");
+ 
