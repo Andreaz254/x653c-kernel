@@ -1,6 +1,6 @@
 id=x653c_conn
 name=X653C connectivity drivers
-version=v2-bt
-versionCode=2
+version=v3-wifi
+versionCode=3
 author=mak3li
-description=wmt_drv.ko + bt_drv.ko rebuilt for the custom X653C kernel (stock vendor modules do not load on it). Remove this module when going back to the stock kernel.
+description=wmt_drv, bt_drv, wmt_chrdev_wifi and wlan_drv_gen4m rebuilt for the custom X653C kernel (stock vendor modules do not load on it). Remove this module when going back to the stock kernel.

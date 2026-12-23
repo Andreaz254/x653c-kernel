@@ -61,10 +61,15 @@ wifi() {
     KBUILD_EXTRA_SYMBOLS="$SRC/common/Module.symvers" \
     -j"$(nproc)" modules || return 1
   # wlan_drv_gen4m: options as the stock module (CONNAC chip, AXI bus, WMT),
+  # WLAN_CHIP_ID=6765 adds os/linux/plat/mt6765/plat_priv.c (MT6761 is in that
+  # family), which opens the EMI MPU window for the Wi-Fi DMA rings in
+  # wifi-reserve-memory. Without it the chip hits an EMI MPU read violation
+  # and wlanProbe fails. Stock imports emi_mpu_set_protection, so has it too.
   # matching vendor init.wlan_drv.rc: wlan_drv_${ro.vendor.wlan.gen}.ko
   make -C "$K" "${KARGS[@]}" M="$SRC/gen4m" \
     CONFIG_MTK_COMBO_WIFI_HIF=axi MODULE_NAME=wlan_drv_gen4m \
     MTK_COMBO_CHIP=CONNAC MTK_ANDROID_WMT=y WIFI_IP_SET=1 \
+    WLAN_CHIP_ID=6765 \
     KBUILD_EXTRA_SYMBOLS="$SRC/common/Module.symvers $SRC/wlan-adaptor/Module.symvers" \
     -j"$(nproc)" modules || return 1
   MODS="$MODS wlan-adaptor/wmt_chrdev_wifi gen4m/wlan_drv_gen4m"
