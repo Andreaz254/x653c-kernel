@@ -1,0 +1,41 @@
+Subject: [PATCH] flashlight: add AW3644 driver option (X653C torch/flash)
+
+The X653C has an AW3644 flash LED driver (I2C 0x63, "mediatek,strobe_main",
+enable pin GPIO153 via the flashlights_aw3644 pinctrl). The stock config sets
+CONFIG_MTK_FLASHLIGHT_AW3644=y, but the public source has no such option, so
+no flashlight driver was registered and the torch did nothing. Add the
+Kconfig/Makefile entries; the driver itself comes from overlay/.
+
+---
+ok
+diff --git a/drivers/misc/mediatek/flashlight/Kconfig b/drivers/misc/mediatek/flashlight/Kconfig
+index b3d19c9d9..61c4d9655 100644
+--- a/drivers/misc/mediatek/flashlight/Kconfig
++++ b/drivers/misc/mediatek/flashlight/Kconfig
+@@ -132,6 +132,14 @@ config MTK_FLASHLIGHT_DUMMY
+ 
+ 	  Say M here if you want to compile this driver as a module.
+ 
++config MTK_FLASHLIGHT_AW3644
++	tristate "Mediatek flashlight with driver IC (AW3644)"
++	depends on MTK_FLASHLIGHT
++	default n
++	help
++	  This is for the flashlight driver IC (AW3644), used on the
++	  Infinix X653C (I2C 0x63, "mediatek,strobe_main").
++
+ config MTK_FLASHLIGHT_DUMMY_GPIO
+ 	tristate "Mediatek flashlight dummy gpio driver"
+ 	depends on MTK_FLASHLIGHT
+diff --git a/drivers/misc/mediatek/flashlight/Makefile b/drivers/misc/mediatek/flashlight/Makefile
+index b847306dc..8fc746488 100644
+--- a/drivers/misc/mediatek/flashlight/Makefile
++++ b/drivers/misc/mediatek/flashlight/Makefile
+@@ -16,6 +16,7 @@ obj-$(CONFIG_MTK_FLASHLIGHT_MT6336)      += flashlights-mt6336.o
+ obj-$(CONFIG_MTK_FLASHLIGHT_MT6370)      += flashlights-mt6370.o
+ obj-$(CONFIG_MTK_FLASHLIGHT_DUMMY)       += flashlights-dummy.o
+ obj-$(CONFIG_MTK_FLASHLIGHT_DUMMY_GPIO)  += flashlights-dummy-gpio.o
++obj-$(CONFIG_MTK_FLASHLIGHT_AW3644)      += flashlights-aw3644.o
+ 
+ ccflags-$(CONFIG_MTK_FLASHLIGHT_DEBUG)     := -DDEBUG
+ ccflags-$(CONFIG_MTK_FLASHLIGHT_PT)        += -DCONFIG_MTK_FLASHLIGHT_PT
