@@ -1,0 +1,113 @@
+name: KernelSU manager (armv7)
+
+# Builds the KernelSU manager APK for the X653C's 32-bit (armeabi-v7a) Android.
+# Upstream KernelSU ships arm64/x86_64 only; rsuntk/KernelSU (a snapshot of
+# backslashxx's fork) still supports ARM32 and non-GKI 4.9 kernels.
+#
+# The kernel only accepts a manager whose v2 signing certificate matches the
+# size and SHA-256 baked into it (see build.yml, ksu input). The APK is signed
+# here with our own key from the repo secrets KSU_KEYSTORE_B64 (base64 PKCS12)
+# and KSU_KEYSTORE_PASS. Keep KSU_REF in step with build.yml.
+
+on:
+  workflow_dispatch:
+
+env:
+  KSU_REPO: rsuntk/KernelSU
+  KSU_REF: 078583bef7ff723796f81fa46b073b5f33322fa4
+  KEY_ALIAS: x653cksu
+
+jobs:
+  ksud:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.KSU_REPO }}
+          ref: ${{ env.KSU_REF }}
+          fetch-depth: 0   # build.rs derives the version from the commit count
+
+      - name: Rust target
+        run: |
+          rustup update stable
+          rustup target add armv7-linux-androideabi
+
+      - uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r29
+
+      - name: Build ksud (armv7)
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          source .github/scripts/setup-rust-build.sh armv7-linux-androideabi 26
+          cargo build --target "$TRIPLE" --release --manifest-path ./userspace/ksud/Cargo.toml
+          B=target/armv7-linux-androideabi/release/ksud
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-all "$B"
+          file "$B"; ls -l "$B"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ksud-armv7
+          path: target/armv7-linux-androideabi/release/ksud
+
+  manager:
+    runs-on: ubuntu-24.04
+    needs: ksud
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.KSU_REPO }}
+          ref: ${{ env.KSU_REF }}
+          fetch-depth: 0   # versionCode comes from the commit count
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Signing key
+        env:
+          KS: ${{ secrets.KSU_KEYSTORE_B64 }}
+          KP: ${{ secrets.KSU_KEYSTORE_PASS }}
+        run: |
+          test -n "$KS" && test -n "$KP"
+          echo "$KS" | base64 -d > "$RUNNER_TEMP/ksu.p12"
+          {
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/ksu.p12"
+            echo "KEYSTORE_PASSWORD=$KP"
+            echo "KEY_ALIAS=$KEY_ALIAS"
+            echo "KEY_PASSWORD=$KP"
+          } >> manager/gradle.properties
+
+      - name: Build manager
+        working-directory: manager
+        run: ./gradlew assembleRelease --stacktrace
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ksud-armv7
+          path: target/armv7-linux-androideabi/release
+
+      - name: Add armv7 ksud, sign v2-only
+        env:
+          KP: ${{ secrets.KSU_KEYSTORE_PASS }}
+        run: |
+          chmod 755 target/armv7-linux-androideabi/release/ksud
+          python3 repack_apk.py repack -b release -t release -a armeabi-v7a \
+            -K "$RUNNER_TEMP/ksu.p12" -A "$KEY_ALIAS" -P "$KP" -S "$KP" \
+            -n KernelSU-x653c-armv7
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          APK=$(ls dist/*.apk | head -1)
+          "$BT/apksigner" verify -v --print-certs "$APK" | grep -E 'Verified using|certificate SHA-256'
+          unzip -l "$APK" | grep -E 'lib/armeabi-v7a/'
+          ls -l dist
+          rm -f "$RUNNER_TEMP/ksu.p12"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ksu-manager-armv7
+          path: dist/*.apk

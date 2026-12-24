@@ -12,11 +12,23 @@ on:
         description: "Keep going after errors (make -k) to list every failure in one run"
         type: boolean
         default: false
+      ksu:
+        description: "KernelSU instead of Magisk (stock config only): builds boot-x653c-ksu.img"
+        type: boolean
+        default: false
 
 env:
   KERNEL_REPO: https://github.com/mediatek-android-development/android_kernel_mediatek_mt6761-62-4.9
   KERNEL_COMMIT: 100227b164b750408d61e40e153ec10c49d48863
   GCC_REPO: https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9
+  # KernelSU: keep KSU_REF in step with ksu-manager.yml. The expected size and
+  # SHA-256 are those of our manager signing certificate (public data; the key
+  # itself is only in the KSU_KEYSTORE_B64 secret).
+  KSU_REPO: https://github.com/rsuntk/KernelSU
+  KSU_REF: 078583bef7ff723796f81fa46b073b5f33322fa4
+  KSU_EXPECTED_SIZE: "0x02ec"
+  KSU_EXPECTED_HASH: 681c1cc9b816d3f6a9cceb5b5432734eae99c758b25187ee6c44a5361dba9044
+  VARIANT: ${{ inputs.config }}${{ inputs.ksu && '-ksu' || '' }}
 
 jobs:
   build:
@@ -74,13 +86,34 @@ jobs:
       - name: Prepare source
         run: bash repo/scripts/prepare-source.sh kernel repo
 
+      - name: Integrate KernelSU
+        if: inputs.ksu
+        working-directory: kernel
+        run: |
+          # No Magisk ramdisk with KernelSU: honour LK's skip_initramfs again, as
+          # the stock kernel does, so /system is mounted as root directly.
+          git apply -R --verbose ../repo/patches/0004-init-ignore-lk-skip-initramfs-for-magisk.patch
+          git init -q KernelSU
+          git -C KernelSU fetch -q --depth=1 "$KSU_REPO" "$KSU_REF"
+          git -C KernelSU checkout -q FETCH_HEAD
+          ln -sfn ../KernelSU/kernel drivers/kernelsu
+          printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
+          sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          sed -i -e "s/^KSU_EXPECTED_SIZE := .*/KSU_EXPECTED_SIZE := $KSU_EXPECTED_SIZE/" \
+                 -e "s/^KSU_EXPECTED_HASH := .*/KSU_EXPECTED_HASH := $KSU_EXPECTED_HASH/" KernelSU/kernel/Makefile
+          grep -nE '^KSU_(PACKAGE_NAME|EXPECTED_SIZE|EXPECTED_HASH) :=' KernelSU/kernel/Makefile
+          grep -n kernelsu drivers/Makefile drivers/Kconfig
+          ! grep -q want_initramfs init/initramfs.c
+
       - name: Configure (${{ inputs.config }})
         working-directory: kernel
         run: |
           if [ "${{ inputs.config }}" = stock ]; then
             mkdir -p out
             cat ../repo/configs/x653c_stock.config ../repo/configs/x653c_port.config > out/.config
+            if [ "${{ inputs.ksu }}" = true ]; then cat ../repo/configs/x653c_ksu.config >> out/.config; fi
             make O=out olddefconfig
+            if [ "${{ inputs.ksu }}" = true ]; then grep -E '^CONFIG_(KSU|SECCOMP)' out/.config; fi
           else
             make O=out k61v1_32_bsp_hdp_defconfig
           fi
@@ -99,26 +132,36 @@ jobs:
           set -o pipefail
           bash repo/scripts/build-conn-modules.sh kernel modules 2>&1 | tee conn-build.log
 
-      - name: Pack boot.img (new kernel + current Magisk ramdisk)
+      - name: Pack boot.img (new kernel + Magisk ramdisk, or empty ramdisk for KernelSU)
         if: inputs.config == 'stock'
         run: |
           git clone -q --depth=1 https://android.googlesource.com/platform/system/tools/mkbootimg "$RUNNER_TEMP/mkbootimg"
           M="$RUNNER_TEMP/mkbootimg"
+          if [ "${{ inputs.ksu }}" = true ]; then
+            # The stock boot.img had an empty ramdisk (legacy system-as-root):
+            # Magisk's .backup holds no original files.
+            RD="$RUNNER_TEMP/ramdisk-empty.cpio"
+            cpio -o -H newc < /dev/null > "$RD"
+            OUT=boot-x653c-ksu.img
+          else
+            RD=repo/boot/ramdisk-magisk.cpio
+            OUT=boot-x653c.img
+          fi
           python3 "$M/mkbootimg.py" --header_version 1 \
-            --kernel kernel/out/arch/arm/boot/zImage-dtb --ramdisk repo/boot/ramdisk-magisk.cpio \
+            --kernel kernel/out/arch/arm/boot/zImage-dtb --ramdisk "$RD" \
             --base 0x40000000 --kernel_offset 0x00008000 --ramdisk_offset 0x11b00000 \
             --second_offset 0x00f00000 --tags_offset 0x07880000 --pagesize 2048 \
             --os_version 9.0.0 --os_patch_level 2021-09 --board CY-X653C-H6114- \
-            --cmdline "bootopt=64S3,32S1,32S1 buildvariant=user" -o boot-x653c.img
-          python3 "$M/unpack_bootimg.py" --boot_img boot-x653c.img --out "$RUNNER_TEMP/chk"
-          ls -l boot-x653c.img; sha1sum boot-x653c.img
+            --cmdline "bootopt=64S3,32S1,32S1 buildvariant=user" -o "$OUT"
+          python3 "$M/unpack_bootimg.py" --boot_img "$OUT" --out "$RUNNER_TEMP/chk"
+          ls -l "$OUT"; sha1sum "$OUT"
 
       - name: Summarize
         if: always()
         working-directory: kernel
         run: |
           {
-            echo "## Build: ${{ inputs.config }}"
+            echo "## Build: $VARIANT"
             if [ -f out/arch/arm/boot/zImage-dtb ]; then
               echo "zImage-dtb built: $(stat -c %s out/arch/arm/boot/zImage-dtb) bytes"
             else
@@ -133,7 +176,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: log-${{ inputs.config }}
+          name: log-${{ env.VARIANT }}
           path: |
             kernel/build.log
             kernel/out/.config
@@ -144,11 +187,11 @@ jobs:
       - name: Upload kernel
         uses: actions/upload-artifact@v4
         with:
-          name: zImage-dtb-${{ inputs.config }}
+          name: zImage-dtb-${{ env.VARIANT }}
           path: |
             kernel/out/arch/arm/boot/zImage-dtb
             kernel/out/System.map
             kernel/out/Module.symvers
             kernel/out/include/config/kernel.release
-            boot-x653c.img
+            boot-x653c*.img
             modules/*.ko
