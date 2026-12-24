@@ -14,3 +14,13 @@ insmod $MODDIR/system/vendor/lib/modules/wmt_drv.ko 2>/dev/null
 # insmods it "on init", before this overlay exists, so load it here. Without
 # it the built-in fpsgo WARNs on every frame (xgf.c:1082).
 insmod $MODDIR/system/vendor/lib/modules/fpsgo.ko 2>/dev/null
+
+# KernelSU (KSU=true) mounts module files only through a metamodule. Without
+# one, bind our .ko replacements ourselves, as Magisk's magic mount would.
+# This runs before init's property-triggered insmods of bt/wlan/gps/fm.
+if [ "$KSU" = true ] && [ ! -e /data/adb/metamodule ]; then
+	for f in $MODDIR/system/vendor/lib/modules/*.ko; do
+		t=/vendor/lib/modules/${f##*/}
+		[ -f "$t" ] && mount -o bind "$f" "$t"
+	done
+fi

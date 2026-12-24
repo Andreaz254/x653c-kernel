@@ -102,8 +102,15 @@ jobs:
           sed -i -e "s/^KSU_EXPECTED_SIZE := .*/KSU_EXPECTED_SIZE := $KSU_EXPECTED_SIZE/" \
                  -e "s/^KSU_EXPECTED_HASH := .*/KSU_EXPECTED_HASH := $KSU_EXPECTED_HASH/" KernelSU/kernel/Makefile
           grep -nE '^KSU_(PACKAGE_NAME|EXPECTED_SIZE|EXPECTED_HASH) :=' KernelSU/kernel/Makefile
+          # 4.9 compat: get_random_u32() arrived in 4.11; 4.9 has get_random_int().
+          grep -q get_random_u32 include/linux/random.h ||
+            sed -i 's/\bget_random_u32()/get_random_int()/g' KernelSU/kernel/feature/selinux_hide.h
+          if grep -rn 'get_random_u32' KernelSU/kernel; then exit 1; fi
+          # KernelSU silences implicit declarations; show them, so any other
+          # post-4.9 API it calls is visible in the log instead of guessed at.
+          echo 'CFLAGS_ksu.o += -Wimplicit-function-declaration' >> KernelSU/kernel/Makefile
           grep -n kernelsu drivers/Makefile drivers/Kconfig
-          ! grep -q want_initramfs init/initramfs.c
+          if grep -q want_initramfs init/initramfs.c; then exit 1; fi
 
       - name: Configure (${{ inputs.config }})
         working-directory: kernel

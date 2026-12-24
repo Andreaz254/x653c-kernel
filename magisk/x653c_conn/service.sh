@@ -13,7 +13,12 @@
 # shutdown or reboot starts, then lazily detach every other mount of the
 # /data device so that init's umount of /data succeeds.
 (
-	resetprop -w sys.powerctl ''
+	# resetprop -w (Magisk, and KernelSU's ksud) blocks until the property
+	# changes. Should it ever return early, fall back to a 1 s poll.
+	until [ -n "$(getprop sys.powerctl)" ]; do
+		resetprop -w sys.powerctl '' || sleep 1
+		[ -n "$(getprop sys.powerctl)" ] || sleep 1
+	done
 	DATADEV=$(awk '$2 == "/data" { print $1; exit }' /proc/mounts)
 	[ -n "$DATADEV" ] || exit 0
 	awk -v d="$DATADEV" '$1 == d && $2 != "/data" { print $2 }' /proc/mounts |
