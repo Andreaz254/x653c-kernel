@@ -7,3 +7,10 @@
 # init.wlan_drv.rc on that property.
 MODDIR=${0%/*}
 insmod $MODDIR/system/vendor/lib/modules/wmt_drv.ko 2>/dev/null
+
+# fpsgo.ko is MediaTek's closed xgf_est_slptime hook (one function, no kernel
+# struct access). The stock blob only fails on the module_layout CRC, so we
+# ship it with that CRC retargeted (scripts/fix-module-layout.py). Vendor init
+# insmods it "on init", before this overlay exists, so load it here. Without
+# it the built-in fpsgo WARNs on every frame (xgf.c:1082).
+insmod $MODDIR/system/vendor/lib/modules/fpsgo.ko 2>/dev/null
