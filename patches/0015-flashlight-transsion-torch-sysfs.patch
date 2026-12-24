@@ -4,15 +4,25 @@ The X653C SystemUI flashlight tile writes /sys/class/torch/torch/torch_level
 (and sub_torch/sub_torch_level) instead of using the camera HAL torch API:
 "getIsBackTorchON ... /sys/class/torch/torch/torch_level (No such file)".
 The stock kernel has these classes in flashlight-core (rgt_torch_level_init,
-torch_level_store -> sysfs_strobe_store). Recreate them with the stock
-behaviour: driver init, decoupled scenario, no timeout, stock torch duties.
+torch_level_store -> sysfs_strobe_store). Recreate them as a port of the
+stock sysfs_strobe_store: its per-type level table and all its commands,
+including 11 = the "360 degree" torch (both LEDs, keep-state scenario 5).
+Turning one LED off only drops that user's reference on the shared aw3644.
 
 ---
 diff --git a/drivers/misc/mediatek/flashlight/flashlight-core.c b/drivers/misc/mediatek/flashlight/flashlight-core.c
-index 548bcb3..9eb873d 100644
+index 548bcb3..ee8f87f 100644
 --- a/drivers/misc/mediatek/flashlight/flashlight-core.c
 +++ b/drivers/misc/mediatek/flashlight/flashlight-core.c
-@@ -1530,6 +1530,153 @@ static DEVICE_ATTR_RW(flashlight_sw_disable);
+@@ -17,6 +17,7 @@
+ 
+ #define pr_fmt(fmt) KBUILD_MODNAME ": %s: " fmt, __func__
+ 
++#include <linux/delay.h>
+ #include <linux/types.h>
+ #include <linux/init.h>
+ #include <linux/module.h>
+@@ -1530,6 +1531,266 @@ static DEVICE_ATTR_RW(flashlight_sw_disable);
  /******************************************************************************
   * Platform device and driver
   *****************************************************************************/
@@ -23,17 +33,38 @@ index 548bcb3..9eb873d 100644
 + * the camera HAL: it writes /sys/class/torch/torch/torch_level (rear LED)
 + * and /sys/class/sub_torch/sub_torch/sub_torch_level (front), and reads
 + * them back for the tile state. The vendor init chmods them 0666.
-+ *   0 off, 1 low, 2 high, 600..649 duty (val - 600, capped), other values:
-+ *   on at the low duty. Duties per type are the stock table: rear (LED2)
-+ *   2/6/max 7, front (LED1) 0 (its only torch level; 1 would be flash).
++ *
++ * Port of the stock sysfs_strobe_store() and its per-type level table:
++ *   0 off, 1 LOW1, 2 LOW2, 9 FLASH (350 ms timeout), 10 FACEID,
++ *   11 ALLON: the "360 degree" torch. SystemUI writes 11 to both files;
++ *      scenario 5 puts the aw3644 in keep-state coupled mode, so enabling
++ *      the second LED keeps the first one on.
++ *   100 PHCALL, 101..120 VDCALL ramp and 150..299: raw torch current,
++ *   300..599 raw strobe current for 200 ms, 600..649 duty (above the
++ *   torch max only for 200 ms), 7/8 RFCTL uevents, 700..749/800..849 RF
++ *   levels (stored only), anything else turns the LED off.
 + *****************************************************************************/
 +#define TRAN_TORCH_TYPES	2
-+static const int tran_torch_duty_low1[TRAN_TORCH_TYPES] = { 2, 0 };
-+static const int tran_torch_duty_low2[TRAN_TORCH_TYPES] = { 6, 0 };
-+static const int tran_torch_duty_max[TRAN_TORCH_TYPES] = { 7, 0 };
++#define TRAN_IOC_TORCH_REG	0x14	/* Transsion aw3644: raw torch current */
++#define TRAN_IOC_STROBE_REG	0x15	/* Transsion aw3644: raw strobe current */
++#define TRAN_SCENARIO_ALLON	5	/* camera | keep-state, coupled */
++
++struct tran_torch_tbl {
++	s16 low1, low2, flash, faceid, allon, phcall, max;
++	s16 rsv7, rsv8, vd_min, vd_max;
++};
++
++/* stock table (0xc13d9b14): rear = LED2 (30 levels), front = LED1 (2) */
++static const struct tran_torch_tbl tran_torch_tbl[TRAN_TORCH_TYPES] = {
++	{ 2, 6, 8, 0, 1, 0, 7, 1, 31, 1, 31 },
++	{ 0, 0, 1, 0, 0, 0, 0, 1, 61, 1, 61 },
++};
 +
 +static int tran_torch_val[TRAN_TORCH_TYPES];
 +static int tran_torch_active[TRAN_TORCH_TYPES];
++static int tran_torch_pt_saved = -1;
++static int tran_rf_level[2];
++static char *tran_torch_env = "TORCH=OFF";
 +static struct class *tran_torch_class[TRAN_TORCH_TYPES];
 +static struct device *tran_torch_dev[TRAN_TORCH_TYPES];
 +
@@ -47,11 +78,50 @@ index 548bcb3..9eb873d 100644
 +	return fdev->ops->flashlight_ioctl(cmd, (unsigned long)&fl_dev_arg);
 +}
 +
++static void tran_torch_off(struct flashlight_dev *fdev, int type,
++		int scenario)
++{
++	fl_enable(fdev, 0);
++	tran_torch_ioctl(fdev, FLASH_IOC_SET_SCENARIO, scenario);
++	/* the aw3644 is shared: only drop this user's reference */
++	fdev->ops->flashlight_set_driver(0);
++	tran_torch_active[type] = 0;
++	tran_torch_env = "TORCH=OFF";
++}
++
++/* stock relaxes strict power throttling while a torch is on */
++static void tran_torch_pt_update(void)
++{
++	int on = tran_torch_active[0] || tran_torch_active[1];
++
++	if (on && tran_torch_pt_saved < 0) {
++		tran_torch_pt_saved = pt_strict;
++		pt_strict = 0;
++	} else if (!on && tran_torch_pt_saved >= 0) {
++		pt_strict = tran_torch_pt_saved;
++		tran_torch_pt_saved = -1;
++	}
++}
++
 +static void tran_torch_set(struct device *dev, int type, int val)
 +{
++	const struct tran_torch_tbl *t = &tran_torch_tbl[type];
 +	struct flashlight_dev *fdev;
 +	char *envp[2] = { NULL, NULL };
-+	int duty;
++	int lvl;
++
++	if (val == 7 || val == 8) {
++		envp[0] = (val == 7) ? "RFCTL=RECOVER" : "RFCTL=REDUCE";
++		kobject_uevent_env(&dev->kobj, KOBJ_CHANGE, envp);
++		return;
++	}
++	if (val >= 700 && val < 900) {
++		if (val < 750)
++			tran_rf_level[0] = val - 700;
++		else if (val >= 800 && val < 850)
++			tran_rf_level[1] = val - 800;
++		return;
++	}
 +
 +	mutex_lock(&fl_mutex);
 +	fdev = flashlight_find_dev_by_index(type, 0);
@@ -61,40 +131,93 @@ index 548bcb3..9eb873d 100644
 +		return;
 +	}
 +
-+	if (val <= 0) {
-+		if (tran_torch_active[type]) {
-+			fl_enable(fdev, 0);
-+			tran_torch_ioctl(fdev, FLASH_IOC_SET_SCENARIO,
-+					FLASHLIGHT_SCENARIO_DECOUPLE);
-+			fdev->ops->flashlight_set_driver(0);
-+			fdev->ops->flashlight_release();
-+			tran_torch_active[type] = 0;
++	if (!tran_torch_active[type]) {
++		if (val == 0) {
++			tran_torch_env = "TORCH=OFF";
++			goto out;
 +		}
-+		val = 0;
-+		envp[0] = "TORCH=OFF";
-+	} else {
-+		if (val == 2)
-+			duty = tran_torch_duty_low2[type];
-+		else if (val >= 600 && val < 650)
-+			duty = min(val - 600, tran_torch_duty_max[type]);
-+		else
-+			duty = tran_torch_duty_low1[type];
-+
-+		if (!tran_torch_active[type]) {
-+			fdev->ops->flashlight_open();
-+			fdev->ops->flashlight_set_driver(1);
-+			/* decoupled: drive this channel alone, keep it on */
-+			tran_torch_ioctl(fdev, FLASH_IOC_SET_SCENARIO,
-+					FLASHLIGHT_SCENARIO_CAMERA |
-+					FLASHLIGHT_SCENARIO_DECOUPLE);
-+			tran_torch_ioctl(fdev, FLASH_IOC_SET_TIME_OUT_TIME_MS, 0);
-+			tran_torch_active[type] = 1;
-+		}
-+		fl_set_level(fdev, duty);
-+		fl_enable(fdev, 1);
-+		envp[0] = (val == 2) ? "TORCH=LOW2" : "TORCH=LOW1";
++		fdev->ops->flashlight_set_driver(1);
++		tran_torch_ioctl(fdev, FLASH_IOC_SET_SCENARIO,
++				FLASHLIGHT_SCENARIO_CAMERA |
++				FLASHLIGHT_SCENARIO_DECOUPLE);
++		tran_torch_ioctl(fdev, FLASH_IOC_SET_TIME_OUT_TIME_MS, 0);
++		tran_torch_active[type] = 1;
 +	}
++
++	switch (val) {
++	case 0:
++		tran_torch_off(fdev, type, FLASHLIGHT_SCENARIO_DECOUPLE);
++		break;
++	case 1:
++		fl_set_level(fdev, t->low1);
++		fl_enable(fdev, 1);
++		tran_torch_env = "TORCH=LOW1";
++		break;
++	case 2:
++		fl_set_level(fdev, t->low2);
++		fl_enable(fdev, 1);
++		tran_torch_env = "TORCH=LOW2";
++		break;
++	case 9:
++		tran_torch_ioctl(fdev, FLASH_IOC_SET_TIME_OUT_TIME_MS, 350);
++		fl_set_level(fdev, t->flash);
++		fl_enable(fdev, 1);
++		tran_torch_env = "TORCH=FLASH";
++		tran_torch_ioctl(fdev, FLASH_IOC_SET_TIME_OUT_TIME_MS, 0);
++		break;
++	case 10:
++		if (t->faceid & 0xff00)
++			tran_torch_ioctl(fdev, TRAN_IOC_TORCH_REG,
++					t->faceid & 0xff);
++		else
++			fl_set_level(fdev, t->faceid & 0xff);
++		fl_enable(fdev, 1);
++		tran_torch_env = "TORCH=FACEID";
++		break;
++	case 11:
++		tran_torch_ioctl(fdev, FLASH_IOC_SET_SCENARIO,
++				TRAN_SCENARIO_ALLON);
++		fl_set_level(fdev, t->allon);
++		fl_enable(fdev, 1);
++		tran_torch_env = "TORCH=ALLON";
++		break;
++	case 100:
++		fl_set_level(fdev, t->phcall);
++		fl_enable(fdev, 1);
++		tran_torch_env = "TORCH=PHCALL";
++		break;
++	default:
++		if (val >= 101 && val <= 120) {
++			lvl = t->vd_min +
++				(t->vd_max - t->vd_min) * (val - 101) / 19;
++			tran_torch_ioctl(fdev, TRAN_IOC_TORCH_REG, lvl);
++			fl_enable(fdev, 1);
++			tran_torch_env = "TORCH=VDCALL";
++		} else if (val >= 150 && val < 300) {
++			tran_torch_ioctl(fdev, TRAN_IOC_TORCH_REG, val - 150);
++			fl_enable(fdev, 1);
++		} else if (val >= 300 && val < 600) {
++			tran_torch_ioctl(fdev, TRAN_IOC_STROBE_REG, val - 300);
++			fl_enable(fdev, 1);
++			mdelay(200);
++			fl_enable(fdev, 0);
++		} else if (val >= 600 && val < 650) {
++			lvl = val - 600;
++			fl_set_level(fdev, lvl);
++			fl_enable(fdev, 1);
++			if (lvl > t->max) {
++				mdelay(200);
++				fl_enable(fdev, 0);
++			}
++		} else {
++			tran_torch_off(fdev, type, FLASHLIGHT_SCENARIO_FLASHLIGHT);
++		}
++	}
++
++out:
 +	tran_torch_val[type] = val;
++	tran_torch_pt_update();
++	envp[0] = tran_torch_env;
 +	mutex_unlock(&fl_mutex);
 +
 +	pr_info("torch(%d) = %d\n", type, val);
@@ -166,7 +289,7 @@ index 548bcb3..9eb873d 100644
  static struct class *flashlight_class;
  static struct device *flashlight_device;
  static dev_t flashlight_devno;
-@@ -1647,6 +1794,7 @@ static int flashlight_probe(struct platform_device *dev)
+@@ -1647,6 +1908,7 @@ static int flashlight_probe(struct platform_device *dev)
  
  	/* init flashlight */
  	fl_init();

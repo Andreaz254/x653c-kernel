@@ -767,6 +767,30 @@ static int aw3644_ioctl(unsigned int cmd, unsigned long arg)
 				channel, (int)fl_arg->arg);
 		aw3644_operate(channel, fl_arg->arg);
 		break;
+
+	/*
+	 * X653C: Transsion raw current ioctls (stock aw3644_ioctl 0x14/0x15),
+	 * used by the torch_level FACEID/VDCALL/raw modes in flashlight-core.
+	 * The level is set to the first torch/strobe index, so the next
+	 * SET_ONOFF picks the matching mode.
+	 */
+	case 0x14:
+	case 0x15: {
+		int val = clamp_t(int, (int)fl_arg->arg, 0, 127);
+		int strobe = (cmd == 0x15);
+
+		if (channel == AW3644_CHANNEL_CH1)
+			aw3644_level_ch1 = strobe ? AW3644_LEVEL_TORCH : 0;
+		else if (channel == AW3644_CHANNEL_CH2)
+			aw3644_level_ch2 = strobe ? AW3644_LED2_LEVEL_TORCH : 0;
+		else
+			return -EINVAL;
+		if (strobe)
+			aw3644_set_strobe_brightness(channel, val);
+		else
+			aw3644_set_torch_brightness(channel, val);
+		break;
+	}
 	default:
 		pr_info("No such command and arg(%d): (%d, %d)\n",
 				channel, _IOC_NR(cmd), (int)fl_arg->arg);

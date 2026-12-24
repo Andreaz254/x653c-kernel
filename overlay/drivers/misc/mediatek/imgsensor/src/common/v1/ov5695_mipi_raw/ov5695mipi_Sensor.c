@@ -417,7 +417,7 @@ static void ihdr_write_shutter_gain(kal_uint16 le, kal_uint16 se, kal_uint16 gai
 
 
 #if 1
-static void set_mirror_flip(kal_uint8 image_mirror)
+static void __maybe_unused set_mirror_flip(kal_uint8 image_mirror)
 {
   LOG_INF("image_mirror = %d\n", image_mirror);
 
@@ -1111,7 +1111,7 @@ static kal_uint32 preview(MSDK_SENSOR_EXPOSURE_WINDOW_STRUCT *image_window,
   imgsensor.autoflicker_en = KAL_FALSE;
   spin_unlock(&imgsensor_drv_lock);
   preview_setting();
-  set_mirror_flip(imgsensor.mirror);
+  /* X653C: no set_mirror_flip, stock keeps the mode table orientation */
   return ERROR_NONE;
 }	/*	preview   */
 
@@ -1155,7 +1155,7 @@ static kal_uint32 capture(MSDK_SENSOR_EXPOSURE_WINDOW_STRUCT *image_window,
   spin_unlock(&imgsensor_drv_lock);
 
   capture_setting(imgsensor.current_fps); 
-  set_mirror_flip(imgsensor.mirror);
+  /* X653C: no set_mirror_flip, stock keeps the mode table orientation */
 
 
   return ERROR_NONE;
@@ -1175,7 +1175,7 @@ static kal_uint32 normal_video(MSDK_SENSOR_EXPOSURE_WINDOW_STRUCT *image_window,
   imgsensor.autoflicker_en = KAL_FALSE;
   spin_unlock(&imgsensor_drv_lock);
   normal_video_setting(imgsensor.current_fps);
-  set_mirror_flip(imgsensor.mirror);
+  /* X653C: no set_mirror_flip, stock keeps the mode table orientation */
 
 
   return ERROR_NONE;
@@ -1198,7 +1198,7 @@ static kal_uint32 hs_video(MSDK_SENSOR_EXPOSURE_WINDOW_STRUCT *image_window,
   imgsensor.autoflicker_en = KAL_FALSE;
   spin_unlock(&imgsensor_drv_lock);
   hs_video_setting();
-  set_mirror_flip(imgsensor.mirror);
+  /* X653C: no set_mirror_flip, stock keeps the mode table orientation */
 
   return ERROR_NONE;
 }	/*	hs_video   */
@@ -1219,7 +1219,7 @@ static kal_uint32 slim_video(MSDK_SENSOR_EXPOSURE_WINDOW_STRUCT *image_window,
   imgsensor.autoflicker_en = KAL_FALSE;
   spin_unlock(&imgsensor_drv_lock);
   slim_video_setting();
-  set_mirror_flip(imgsensor.mirror);
+  /* X653C: no set_mirror_flip, stock keeps the mode table orientation */
 
   return ERROR_NONE;
 }	/*	slim_video	 */
