@@ -7,6 +7,9 @@ gets the same effect from its boot firmware-update work. Do the resume
 re-init once on the first LCD ON after boot (forwarded by the mtk_tpd patch)
 with the touch IRQ held off meanwhile.
 
+Do it for the first two: the boot menu sends one, then Android or a live
+system another when it takes over the screen.
+
 ---
 diff --git a/drivers/input/touchscreen/mediatek/NT36xxx/nt36xxx.c b/drivers/input/touchscreen/mediatek/NT36xxx/nt36xxx.c
 index d2fabe041..f6edec1c5 100644
@@ -25,13 +28,13 @@ index d2fabe041..f6edec1c5 100644
  static void nvt_ts_resume(struct device *dev)
  {
  	if (bTouchIsAwake) {
-+		if (!nvt_boot_rek_done) {
++		if (nvt_boot_rek_done < 2) {
 +			/*
 +			 * First LCD ON after boot (no suspend before it).
 +			 * Do the same touch fw re-init as a normal resume,
 +			 * otherwise touch stays dead until a screen off/on.
 +			 */
-+			nvt_boot_rek_done = 1;
++			nvt_boot_rek_done++;
 +			disable_irq(ts->client->irq);
 +			mutex_lock(&ts->lock);
 +			NVT_LOG("first LCD ON after boot: touch fw reset + REK\n");
@@ -48,7 +51,7 @@ index d2fabe041..f6edec1c5 100644
  	enable_irq(ts->client->irq);
  #endif
  	bTouchIsAwake = 1;
-+	nvt_boot_rek_done = 1;
++	nvt_boot_rek_done = 2;
  
  	mutex_unlock(&ts->lock);
  

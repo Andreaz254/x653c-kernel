@@ -136,7 +136,7 @@ static void draw(int left, const char *status)
 	else if (left >= 0) snprintf(b, sizeof(b), "Starting MAKELI OS in %d", left);
 	else snprintf(b, sizeof(b), "Volume: move   Power: select");
 	text(m, H * 86 / 100, s / 2 ? s / 2 : 1, TEXT, b);
-	text(m, H * 89 / 100, s / 2 ? s / 2 : 1, DIM, status ? "" : left >= 0 ? "Press a volume key to stay here" : "You can also tap an entry");
+	text(m, H * 89 / 100, s / 2 ? s / 2 : 1, DIM, status ? "" : left >= 0 ? "Press a volume key to stay here" : "Or tap an entry twice");
 
 	/* show it: copy to the hidden page, then switch to that page */
 	page = (int)vi.yres_virtual >= 2 * H ? !page : 0;
@@ -468,7 +468,8 @@ static int now(void) { return now_ms() / 1000; }
 int main(int argc, char **argv)
 {
 	struct pollfd in[16];
-	int maxx[16], maxy[16], x[16], y[16], n = 0, touched = 0, shown = -2, end, dirty = 1;
+	int maxy[16], slot[16], n = 0, touched = 0, shown = -2, end, dirty = 1;
+	static struct { int down, isnew, y; } s[16][10];	/* fingers on each device */
 	const char *msg = NULL;
 	char p[300];
 
@@ -517,14 +518,15 @@ int main(int argc, char **argv)
 		snprintf(name, sizeof(name), "event%d", i);
 		fd = node(p, name, S_IFCHR);
 		if (fd < 0) continue;
-		maxx[n] = ioctl(fd, EVIOCGABS(ABS_MT_POSITION_X), &a) ? 0 : a.maximum;
 		maxy[n] = ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &a) ? 0 : a.maximum;
-		x[n] = y[n] = -1;
+		slot[n] = 0;
 		in[n].fd = fd;
 		in[n++].events = POLLIN;
 	}
 	say("inputs", n);
 	light();
+	/* the touch screen stays dead until the first "screen on" (patch 0006) */
+	if (ioctl(fbfd, FBIOBLANK, FB_BLANK_UNBLANK)) say("screen on", errno);
 
 	end = now() + WAIT_FIRST;
 	for (;;) {
@@ -554,27 +556,31 @@ int main(int argc, char **argv)
 				} else if (e.type == EV_KEY && e.value == 1 && e.code == KEY_POWER) {
 					msg = choose();
 					press = 1;
-				} else if (e.type == EV_ABS && e.code == ABS_MT_POSITION_X && maxx[i]) x[i] = e.value;
-				else if (e.type == EV_ABS && e.code == ABS_MT_POSITION_Y && maxy[i]) y[i] = e.value;
-				else if (e.type == EV_SYN && e.code == SYN_REPORT && x[i] >= 0 && y[i] >= 0) {
-					/* A tap selects; tapping the selected entry again starts it. */
-					static int last;
-					int ty = (long)y[i] * H / (maxy[i] + 1), ms = now_ms();
-					int fresh = !last || ms - last > 250;
+				} else if (!maxy[i]) continue;	/* not the touch screen */
+				else if (e.type == EV_KEY && e.code == BTN_TOUCH && !e.value) {
+					for (int k = 0; k < 10; k++) s[i][k].down = s[i][k].isnew = 0;
+				} else if (e.type == EV_ABS && e.code == ABS_MT_SLOT) slot[i] = e.value >= 0 && e.value < 10 ? e.value : 0;
+				else if (e.type == EV_ABS && e.code == ABS_MT_TRACKING_ID) {
+					if (e.value >= 0 && !s[i][slot[i]].down) s[i][slot[i]].isnew = 1;
+					s[i][slot[i]].down = e.value >= 0;
+				} else if (e.type == EV_ABS && e.code == ABS_MT_POSITION_Y) s[i][slot[i]].y = e.value;
+				else if (e.type == EV_SYN && e.code == SYN_REPORT)
+					for (int f = 0; f < 10; f++) {
+						/* A tap selects; tapping the selected entry again starts it. */
+						int ty = (long)s[i][f].y * H / (maxy[i] + 1);
 
-					last = ms ? ms : 1;
-					x[i] = y[i] = -1;
-					if (!fresh) continue;
-					press = 1;
-					for (int k = 0; k < VISIBLE && top + k < count; k++)
-						if (ty >= row_y(k) && ty < row_y(k) + row_h()) {
-							int same = top + k == sel && touched;
+						if (!s[i][f].isnew) continue;
+						s[i][f].isnew = 0;
+						press = 1;
+						for (int k = 0; k < VISIBLE && top + k < count; k++)
+							if (ty >= row_y(k) && ty < row_y(k) + row_h()) {
+								int same = top + k == sel && touched;
 
-							sel = top + k;
-							msg = same ? choose() : NULL;
-							break;
-						}
-				}
+								sel = top + k;
+								msg = same ? choose() : NULL;
+								break;
+							}
+					}
 			}
 		}
 		if (press) {
