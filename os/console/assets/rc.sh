@@ -36,6 +36,8 @@ help() {
  settings       Android settings
  sysinfo        memory, storage
  theme red|green|blue
+ keyboard: hold a key for its corner symbol, FN for F1-F12,
+   tap SHIFT CTRL ALT FN twice to lock
 
 Pinch: text size. Long-press: copy, paste.
 EOF
