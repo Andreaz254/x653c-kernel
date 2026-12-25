@@ -1,0 +1,19 @@
+diff --git a/kernel/Makefile b/kernel/Makefile
+index ba59634..cfcdb4a 100644
+--- a/kernel/Makefile
++++ b/kernel/Makefile
+@@ -130,7 +130,13 @@ $(obj)/configs.o: $(obj)/config_data.h
+ # config_data.h contains the same information as ikconfig.h but gzipped.
+ # Info from config_data can be extracted from /proc/config*
+ targets += config_data.gz
+-$(obj)/config_data.gz: $(KCONFIG_CONFIG) FORCE
++# Android's framework compatibility matrix wants SYSVIPC and FHANDLE off and
++# shows an "internal problem" message at every start otherwise. Kali needs
++# them, so leave the two out of /proc/config.gz.
++$(obj)/config_data: $(KCONFIG_CONFIG) FORCE
++	$(Q)grep -vE '^CONFIG_(SYSVIPC|FHANDLE)=' $< > $@
++targets += config_data
++$(obj)/config_data.gz: $(obj)/config_data FORCE
+ 	$(call if_changed,gzip)
+ 
+       filechk_ikconfiggz = (echo "static const char kernel_config_data[] __used = MAGIC_START"; cat $< | scripts/basic/bin2c; echo "MAGIC_END;")
