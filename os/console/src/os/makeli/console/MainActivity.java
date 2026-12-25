@@ -228,7 +228,8 @@ public class MainActivity extends Activity implements TerminalViewClient, Termin
         String arg = c.length > 1 ? c[1].trim() : "";
         switch (c[0]) {
             case "apps": showApps(arg); break;
-            case "open": open(arg); break;
+            case "open": open(arg, false); break;
+            case "float": open(arg, true); break;
             case "theme": applyTheme(arg); Look.applyToSystem(arg); break;
             case "dial": start(new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", arg, null))); break;
             case "settings": start(new Intent(Settings.ACTION_SETTINGS)); break;
@@ -262,7 +263,7 @@ public class MainActivity extends Activity implements TerminalViewClient, Termin
         }).start();
     }
 
-    private void open(String name) {
+    private void open(String name, boolean floating) {
         String n = name.toLowerCase(Locale.ROOT);
         App best = null;
         int score = 0;
@@ -271,18 +272,21 @@ public class MainActivity extends Activity implements TerminalViewClient, Termin
             int s = l.equals(n) ? 4 : l.startsWith(n) ? 3 : l.contains(n) ? 2 : a.pkg.contains(n) ? 1 : 0;
             if (s > score) { score = s; best = a; }
         }
-        if (best == null) toast("No app called " + name); else launch(best);
+        if (best == null) toast("No app called " + name); else launch(best, floating);
     }
 
-    private void launch(App a) {
+    private void launch(App a, boolean floating) {
         start(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                 .setClassName(a.pkg, a.cls)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED), floating);
     }
 
-    private void start(Intent i) {
+    private void start(Intent i) { start(i, false); }
+
+    private void start(Intent i, boolean floating) {
         try {
-            startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            if (floating) Floating.start(this, i);
+            else startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         } catch (RuntimeException e) {
             toast("Could not open it: " + e.getMessage());
         }
@@ -312,7 +316,7 @@ public class MainActivity extends Activity implements TerminalViewClient, Termin
         box.addView(find, new LinearLayout.LayoutParams(-1, -2));
         box.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
         AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_NoActionBar).setView(box).create();
-        list.setOnItemClickListener((p, v, pos, id) -> { App a = ad.getItem(pos); d.dismiss(); launch(a); });
+        list.setOnItemClickListener((p, v, pos, id) -> { App a = ad.getItem(pos); d.dismiss(); launch(a, false); });
         find.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) { ad.getFilter().filter(s); }

@@ -441,14 +441,20 @@ public class HomeActivity extends Activity {
         all.show(l);
     }
 
-    private void launch(App a) {
-        start(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                .setComponent(new ComponentName(a.pkg, a.cls)).addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
+    private void launch(App a) { launch(a, false); }
+
+    private void launch(App a, boolean floating) {
+        Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                .setComponent(new ComponentName(a.pkg, a.cls)).addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        start(i, floating);
     }
 
-    private void start(Intent i) {
+    private void start(Intent i) { start(i, false); }
+
+    private void start(Intent i, boolean floating) {
         try {
-            startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            if (floating) Floating.start(this, i);
+            else startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         } catch (RuntimeException e) {
             Log.w(TAG, "start", e);
             Toast.makeText(this, "Could not open it", Toast.LENGTH_SHORT).show();
@@ -458,11 +464,12 @@ public class HomeActivity extends Activity {
     private void menu(App a) {
         root.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
         boolean on = pinned.items.contains(a);
-        String[] items = {on ? "Remove from home" : "Add to home", "App info", "Uninstall"};
+        String[] items = {on ? "Remove from home" : "Add to home", "Floating window", "App info", "Uninstall"};
         new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle(a.label).setItems(items, (d, w) -> {
             Uri u = Uri.fromParts("package", a.pkg, null);
             if (w == 0) pin(a, !on);
-            else if (w == 1) start(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, u));
+            else if (w == 1) launch(a, true);
+            else if (w == 2) start(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, u));
             else start(new Intent(Intent.ACTION_DELETE, u));
         }).show();
     }

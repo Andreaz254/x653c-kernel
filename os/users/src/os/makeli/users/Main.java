@@ -83,7 +83,17 @@ public class Main implements IXposedHookLoadPackage {
                 XposedHelpers.setIntField(XposedHelpers.getObjectField(p.thisObject, "mUserController"), "mMaxRunningUsers", 1);
             }
         });
+        splitScreen(cl);
         log("system ready");
+    }
+
+    /** Android turns split screen and floating windows off on phones with little memory. */
+    private static void splitScreen(ClassLoader cl) {
+        XC_MethodHook yes = new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) { p.setResult(true); }
+        };
+        XposedHelpers.findAndHookMethod("android.app.ActivityManager", cl, "supportsMultiWindow", Context.class, yes);
+        XposedHelpers.findAndHookMethod("android.app.ActivityManager", cl, "supportsSplitScreenMultiWindow", Context.class, yes);
     }
 
     // ---- lock screen ----
@@ -167,6 +177,7 @@ public class Main implements IXposedHookLoadPackage {
         XposedHelpers.findAndHookMethod(MEDIATOR, cl, "onStartedGoingToSleep", int.class, new XC_MethodHook() {
             @Override protected void beforeHookedMethod(MethodHookParam p) { forget(); }
         });
+        splitScreen(cl);
         log("lock screen ready");
     }
 }

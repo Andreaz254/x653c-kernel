@@ -7,6 +7,7 @@ case $X_SETUP in '') export X_SETUP=1; (sh "$X_BIN/tools.sh" > /dev/null 2>&1 &)
 _x() { _n=$((_n + 1)); printf '\033]0;makeli:%s:%s:%s\007' "$X_TOKEN" "$_n" "$*"; }
 apps()  { _x "apps $*"; }
 open()  { [ -n "$1" ] && _x "open $*" || echo "usage: open <app name>"; }
+float() { [ -n "$1" ] && _x "float $*" || echo "usage: float <app name>"; }
 theme() { case $1 in red|green|blue) _x "theme $1";; *) echo "usage: theme red|green|blue";; esac; }
 call()  { _x "dial $*"; }
 list()  { grep -i -- "${*:-.}" "${X_BIN%/*}/home/.apps"; }
@@ -32,6 +33,7 @@ help() {
  apps [text]    app drawer
  list [text]    app names
  open <name>    start an app
+ float <name>   start an app in a floating window
  call <number>  phone
  settings       Android settings
  sysinfo        memory, storage
