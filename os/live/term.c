@@ -342,6 +342,8 @@ int main(int argc, char **argv)
 	canvas = malloc((size_t)W * H * 4);
 	if (fbmem == MAP_FAILED || !canvas) { say("screen memory", errno); return 1; }
 	layout();
+	/* the X653C's touch screen stays dead until the first "screen on" (patch 0006) */
+	if (ioctl(fbfd, FBIOBLANK, FB_BLANK_UNBLANK)) say("screen on", errno);
 	light(0);
 	if (start(NULL)) return 1;
 	in[0].fd = pty;
