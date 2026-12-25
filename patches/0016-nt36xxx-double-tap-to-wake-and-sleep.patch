@@ -53,7 +53,7 @@ index f6edec1..53aeac2 100644
 +module_param(dt2w, bool, 0644);
 +static bool dt2s = true;
 +module_param(dt2s, bool, 0644);
-+static uint dt2s_height = 56;	/* the status bar is 48 px high */
++static uint dt2s_height = 80;	/* status bar is 64 px high, plus a margin */
 +module_param(dt2s_height, uint, 0644);
 +
 +static struct wakeup_source nvt_gesture_ws;
