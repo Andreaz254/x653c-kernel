@@ -1,0 +1,13 @@
+#!/system/bin/sh
+# Remove the screen lock and the pattern asked at start-up. Run as root.
+[ "$(id -u)" = 0 ] || { echo "needs root: su -c $0"; exit 1; }
+echo "Dots are numbered:  1 2 3"
+echo "                    4 5 6"
+echo "                    7 8 9"
+printf 'Your pattern as numbers (hidden): '
+stty -echo 2>/dev/null; read -r P; stty echo 2>/dev/null; echo
+printf '%s\n' "$P" | su 1000 -c "CLASSPATH=/data/local/tmp/removelock.jar app_process /system/bin RemoveLock" 2>/dev/null
+P=
+# byte 20 of the encryption header: 1 = no question at start-up, 2 = pattern
+T=$(dd if=/dev/block/platform/bootdevice/by-name/metadata bs=1 skip=20 count=1 2>/dev/null | od -An -tu1 | tr -d ' ')
+[ "$T" = 1 ] && echo "The phone will start without asking." || echo "Start-up still asks (type $T)."
