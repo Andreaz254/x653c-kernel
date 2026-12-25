@@ -3,7 +3,7 @@
 name: Kali image
 on:
   push:
-    paths: ['os/live/kali/**', 'os/live/desk.c', '.github/workflows/kali.yml']
+    paths: ['os/live/kali/**', 'os/live/desk.c', 'os/live/build.sh', '.github/workflows/kali.yml']
   workflow_dispatch:
 permissions:
   contents: write

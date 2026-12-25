@@ -64,6 +64,10 @@ kali)	# with a desktop
 	mount -t proc proc "$R/proc"; mount --bind /dev "$R/dev"; mount -t devpts devpts "$R/dev/pts" -o ptmxmode=666,newinstance
 	trap 'umount "$R/proc" "$R/dev/pts" "$R/dev"' EXIT
 	add() { in_root "$R" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends "$@"; }
+	KEY=$(find "$R/usr/share/keyrings" -name 'kali-archive-keyring.*' | head -1)
+	echo "deb [signed-by=${KEY#"$R"}] https://http.kali.org/kali kali-rolling main contrib non-free non-free-firmware" > "$R/etc/apt/sources.list"
+	find "$R/etc/apt/sources.list.d" -type f -delete
+	in_root "$R" apt-get update -q
 	add xvfb xinit x11-xserver-utils xfce4-session xfce4-panel xfwm4 xfdesktop4 xfce4-settings xfce4-terminal thunar \
 		dbus-x11 onboard librsvg2-common kali-themes fonts-dejavu-core firefox-esr mousepad ristretto procps psmisc \
 		usbutils pciutils kmod e2fsprogs dosfstools nano less htop bash-completion \
