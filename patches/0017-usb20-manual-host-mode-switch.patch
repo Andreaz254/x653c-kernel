@@ -1,0 +1,80 @@
+Subject: [PATCH] usb20: manual OTG host mode switch
+
+The device tree has no ID pin node, so nothing would ever select host mode.
+Add /sys/module/usb20_host/parameters/host_mode (Y/N). Needs USB_MTK_OTG=y.
+The phone cannot supply 5 V: use a powered hub or a Y-cable.
+
+---
+diff --git a/drivers/misc/mediatek/usb20/mt6765/usb20_host.c b/drivers/misc/mediatek/usb20/mt6765/usb20_host.c
+index c01e76f..bfc2486 100644
+--- a/drivers/misc/mediatek/usb20/mt6765/usb20_host.c
++++ b/drivers/misc/mediatek/usb20/mt6765/usb20_host.c
+@@ -777,8 +777,14 @@ void mt_usb_otg_init(struct musb *musb)
+ 	vbus_control = 0;
+ #endif
+ #else
+-	DBG(0, "host controlled by IDDIG\n");
+-	iddig_int_init();
++	if (of_find_compatible_node(NULL, NULL, "mediatek,usb_iddig_bi_eint")) {
++		DBG(0, "host controlled by IDDIG\n");
++		iddig_int_init();
++	} else {
++		/* X653C: no ID pin in the device tree, see host_mode */
++		DBG(0, "host controlled by the host_mode parameter\n");
++		typec_control = 1;
++	}
+ 	vbus_control = 1;
+ #endif
+ 
+@@ -917,6 +923,51 @@ static struct kernel_param_ops option_param_ops = {
+ 	.get = param_get_int,
+ };
+ module_param_cb(option, &option_param_ops, &option, 0644);
++
++/*
++ * X653C: manual OTG switch, /sys/module/usb20_host/parameters/host_mode.
++ * Y = host (adb and MTP stop), N = normal. The phone has no 5 V boost (linear
++ * charger), so attached devices need power from a hub or Y-cable. vbus_on is
++ * still set in host mode: it keeps the PMIC from running its charger type
++ * detection on the data lines when that external power appears.
++ */
++static bool host_mode;
++extern void do_charger_detect(void);
++
++static void do_host_mode_work(struct work_struct *work)
++{
++	if (!mtk_musb)
++		return;
++
++	if (READ_ONCE(host_mode)) {
++		if (is_host_active(mtk_musb))
++			return;
++		mt_usb_dev_disconnect();
++		mt_usb_host_connect(100);
++	} else {
++		if (!is_host_active(mtk_musb))
++			return;
++		mt_usb_host_disconnect(0);
++		flush_workqueue(mtk_musb->st_wq);
++		/* detection was skipped meanwhile: a cable may be in or out */
++		do_charger_detect();
++	}
++}
++static DECLARE_WORK(host_mode_work, do_host_mode_work);
++
++static int set_host_mode(const char *val, const struct kernel_param *kp)
++{
++	int rv = param_set_bool(val, kp);
++
++	if (!rv && mtk_musb)
++		schedule_work(&host_mode_work);
++	return rv;
++}
++static const struct kernel_param_ops host_mode_ops = {
++	.set = set_host_mode,
++	.get = param_get_bool,
++};
++module_param_cb(host_mode, &host_mode_ops, &host_mode, 0644);
+ #else
+ #include "musb_core.h"
+ /* for not define CONFIG_USB_MTK_OTG */

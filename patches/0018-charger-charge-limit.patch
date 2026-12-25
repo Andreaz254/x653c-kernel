@@ -1,0 +1,62 @@
+Subject: [PATCH] charger: battery charge limit
+
+/sys/module/mtk_charger/parameters/charge_limit: stop charging at this
+percentage and resume 5 % lower. 0 (default) or 100 = no limit.
+
+---
+diff --git a/drivers/power/supply/mediatek/charger/mtk_charger.c b/drivers/power/supply/mediatek/charger/mtk_charger.c
+index d3d2d4f..97537ff 100644
+--- a/drivers/power/supply/mediatek/charger/mtk_charger.c
++++ b/drivers/power/supply/mediatek/charger/mtk_charger.c
+@@ -1358,6 +1358,30 @@ static void mtk_chg_get_tchg(struct charger_manager *info)
+ 	}
+ }
+ 
++/*
++ * X653C: stop charging at this battery percentage and start again 5 % lower.
++ * 0 or 100 = no limit. /sys/module/mtk_charger/parameters/charge_limit
++ */
++#define CHARGE_LIMIT_HYST	5
++static uint charge_limit;
++module_param(charge_limit, uint, 0644);
++
++static bool charge_limit_reached(void)
++{
++	static bool held;
++	int limit = READ_ONCE(charge_limit);
++	int soc = battery_get_uisoc();
++
++	if (limit <= 0 || limit >= 100)
++		held = false;
++	else if (soc >= limit)
++		held = true;
++	else if (soc <= limit - CHARGE_LIMIT_HYST)
++		held = false;
++
++	return held;
++}
++
+ static void charger_check_status(struct charger_manager *info)
+ {
+ 	bool charging = true;
+@@ -1427,6 +1451,8 @@ static void charger_check_status(struct charger_manager *info)
+ 
+ 	if (info->cmd_discharging)
+ 		charging = false;
++	if (charge_limit_reached())
++		charging = false;
+ 	if (info->safety_timeout)
+ 		charging = false;
+ 	if (info->vbusov_stat)
+@@ -1569,7 +1595,10 @@ static int charger_routine_thread(void *arg)
+ 
+ 		if (is_disable_charger() == false) {
+ 			if (is_charger_on == true) {
+-				if (info->do_algorithm)
++				/* a replug restarts the algorithm: hold it here */
++				if (charge_limit_reached())
++					charger_dev_enable(info->chg1_dev, false);
++				else if (info->do_algorithm)
+ 					info->do_algorithm(info);
+ 			}
+ 		} else

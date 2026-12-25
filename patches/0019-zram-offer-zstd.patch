@@ -1,0 +1,19 @@
+Subject: [PATCH] zram: offer zstd when CRYPTO_ZSTD is built
+
+The 4.9 backend list is fixed; add the backported zstd (scripts/add-features.sh).
+
+---
+diff --git a/drivers/block/zram/zcomp.c b/drivers/block/zram/zcomp.c
+index 4b5cd3a..c084a7f 100644
+--- a/drivers/block/zram/zcomp.c
++++ b/drivers/block/zram/zcomp.c
+@@ -31,6 +31,9 @@ static const char * const backends[] = {
+ #endif
+ #if IS_ENABLED(CONFIG_CRYPTO_842)
+ 	"842",
++#endif
++#if IS_ENABLED(CONFIG_CRYPTO_ZSTD)
++	"zstd",
+ #endif
+ 	NULL
+ };
