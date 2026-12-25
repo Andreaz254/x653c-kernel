@@ -44,7 +44,7 @@ jobs:
       - name: Install host packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends bc bison flex libssl-dev build-essential cpio
+          sudo apt-get install -y --no-install-recommends bc bison flex libssl-dev build-essential cpio gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
 
       - name: Cache toolchain and Python 2
         id: tools-cache
@@ -120,13 +120,22 @@ jobs:
           grep -n kernelsu drivers/Makefile drivers/Kconfig
           if grep -q want_initramfs init/initramfs.c; then exit 1; fi
 
+      # Runs before Android is mounted; needs LK's skip_initramfs honoured, so
+      # only with KernelSU.
+      - name: Add the boot menu
+        if: inputs.ksu
+        run: |
+          git -C kernel apply --verbose ../repo/boot/menu/kernel.patch
+          bash repo/boot/menu/build.sh kernel menu
+
       - name: Configure (${{ inputs.config }})
         working-directory: kernel
         run: |
           if [ "${{ inputs.config }}" = stock ]; then
             mkdir -p out
             cat ../repo/configs/x653c_stock.config ../repo/configs/x653c_port.config ../repo/configs/x653c_features.config ../repo/configs/x653c_kali.config > out/.config
-            if [ "${{ inputs.ksu }}" = true ]; then cat ../repo/configs/x653c_ksu.config >> out/.config; fi
+            if [ "${{ inputs.ksu }}" = true ]; then cat ../repo/configs/x653c_ksu.config >> out/.config
+              echo "CONFIG_INITRAMFS_SOURCE=\"$GITHUB_WORKSPACE/menu/initramfs.list\"" >> out/.config; fi
             make O=out olddefconfig
             # olddefconfig silently drops options with unmet dependencies.
             missing=0
@@ -134,7 +143,7 @@ jobs:
               grep -qxF "$line" out/.config || { echo "::error::not in .config: $line"; missing=1; }
             done < <(cat ../repo/configs/x653c_features.config ../repo/configs/x653c_kali.config | grep '^CONFIG_')
             [ "$missing" = 0 ]
-            if [ "${{ inputs.ksu }}" = true ]; then grep -E '^CONFIG_(KSU|SECCOMP)' out/.config; fi
+            if [ "${{ inputs.ksu }}" = true ]; then grep -E '^CONFIG_(KSU|SECCOMP|INITRAMFS_SOURCE="/)' out/.config; grep -q '^CONFIG_INITRAMFS_SOURCE="/' out/.config; fi
           else
             make O=out k61v1_32_bsp_hdp_defconfig
           fi
@@ -238,6 +247,7 @@ jobs:
             kernel/out/arch/arm/boot/zImage-dtb
             kernel/out/System.map
             kernel/out/Module.symvers
+            menu/menu
             kernel/out/include/config/kernel.release
             boot-x653c*.img
             modules/*.ko

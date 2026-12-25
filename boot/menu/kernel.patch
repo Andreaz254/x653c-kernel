@@ -1,0 +1,76 @@
+--- a/init/initramfs.c	2026-12-25 14:55:23.040740800 +0300
++++ b/init/initramfs.c	2026-12-25 14:55:23.737986500 +0300
+@@ -623,9 +623,16 @@
+ 	char *err;
+ 
+ 	if (do_skip_initramfs) {
++		int ret;
++
+ 		if (initrd_start)
+ 			free_initrd();
+-		return default_rootfs();
++		ret = default_rootfs();
++		/* MAKELI: the boot menu (no /init in it, see init/main.c) */
++		err = unpack_to_rootfs(__initramfs_start, __initramfs_size);
++		if (err)
++			pr_err("boot menu: %s\n", err);
++		return ret;
+ 	}
+ 
+ 	err = unpack_to_rootfs(__initramfs_start, __initramfs_size);
+--- a/init/main.c	2026-12-25 14:55:22.865926000 +0300
++++ b/init/main.c	2026-12-25 14:55:23.761594900 +0300
+@@ -83,6 +83,8 @@
+ #include <linux/kaiser.h>
+ #include <linux/cache.h>
+ 
++#include <mt-plat/mtk_boot_common.h>
++
+ #include <asm/io.h>
+ #include <asm/bugs.h>
+ #include <asm/setup.h>
+@@ -1007,6 +1009,36 @@
+ 	      "See Linux Documentation/init.txt for guidance.");
+ }
+ 
++/*
++ * MAKELI boot menu: run /makeli/menu once, before the root file system is
++ * mounted. It restarts the phone itself for recovery and the like; when it
++ * exits, fails or takes too long, Android starts as usual.
++ */
++static DECLARE_COMPLETION(boot_menu_done);
++
++static int boot_menu_thread(void *unused)
++{
++	static char *argv[] = { "/makeli/menu", NULL };
++	static char *envp[] = { "HOME=/", "PATH=/", NULL };
++	int ret = call_usermodehelper(argv[0], argv, envp, UMH_WAIT_PROC);
++
++	pr_info("boot menu: exit 0x%x\n", ret);
++	complete(&boot_menu_done);
++	return 0;
++}
++
++static void __init boot_menu(void)
++{
++	/* not for charging while off, factory modes or alarms */
++	if (get_boot_mode() != NORMAL_BOOT ||
++	    sys_access((const char __user *) "/makeli/menu", 0) != 0)
++		return;
++	if (IS_ERR(kthread_run(boot_menu_thread, NULL, "boot_menu")))
++		return;
++	if (!wait_for_completion_timeout(&boot_menu_done, 660 * HZ))
++		pr_err("boot menu: no answer, starting Android\n");
++}
++
+ static noinline void __init kernel_init_freeable(void)
+ {
+ 	/*
+@@ -1056,6 +1088,7 @@
+ 
+ 	if (sys_access((const char __user *) ramdisk_execute_command, 0) != 0) {
+ 		ramdisk_execute_command = NULL;
++		boot_menu();
+ 		prepare_namespace();
+ 	}
+ 
