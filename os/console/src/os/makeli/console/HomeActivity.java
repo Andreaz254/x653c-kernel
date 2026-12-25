@@ -95,12 +95,20 @@ public class HomeActivity extends Activity {
             } else showTime();
         }
     };
+    private BroadcastReceiver unlockRx;      // set only while waiting for storage
     private final BroadcastReceiver packageRx = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) { loadApps(); }
     };
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        // Android opens the home screen before the app's storage is ready.
+        if (!getSystemService(android.os.UserManager.class).isUserUnlocked()) {
+            registerReceiver(unlockRx = new BroadcastReceiver() {
+                @Override public void onReceive(Context c, Intent i) { recreate(); }
+            }, new IntentFilter(Intent.ACTION_USER_UNLOCKED));
+            return;
+        }
         prefs = getSharedPreferences("home", MODE_PRIVATE);
         accent = Look.accent(Look.name(this));
         root = new FrameLayout(this);
@@ -135,6 +143,7 @@ public class HomeActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (unlockRx != null) return;
         IntentFilter f = new IntentFilter(Intent.ACTION_TIME_TICK);
         f.addAction(Intent.ACTION_TIME_CHANGED);
         f.addAction(Intent.ACTION_TIMEZONE_CHANGED);
@@ -148,16 +157,17 @@ public class HomeActivity extends Activity {
 
     @Override protected void onPause() {
         super.onPause();
+        if (unlockRx != null) return;
         unregisterReceiver(timeRx);
         handler.removeCallbacks(refresh);
     }
 
-    @Override protected void onDestroy() { unregisterReceiver(packageRx); super.onDestroy(); }
-    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); closeDrawer(); }
-    @Override public void onBackPressed() { closeDrawer(); }
+    @Override protected void onDestroy() { unregisterReceiver(unlockRx != null ? unlockRx : packageRx); super.onDestroy(); }
+    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); if (unlockRx == null) closeDrawer(); }
+    @Override public void onBackPressed() { if (unlockRx == null) closeDrawer(); }
 
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
-        if (!drawerOpen && gestures.onTouchEvent(e) && e.getAction() == MotionEvent.ACTION_UP) {
+        if (unlockRx == null && !drawerOpen && gestures.onTouchEvent(e) && e.getAction() == MotionEvent.ACTION_UP) {
             e.setAction(MotionEvent.ACTION_CANCEL); // a swipe must not also open the app under it
         }
         return super.dispatchTouchEvent(e);
