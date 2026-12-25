@@ -1,4 +1,4 @@
-package os.x653c.console;
+package os.makeli.console;
 
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -56,9 +56,9 @@ import java.util.Locale;
 import java.util.Properties;
 import java.util.UUID;
 
-/** Home screen that is a terminal: status line, shell, extra keys, app drawer. */
+/** The terminal app: status line, shell, extra keys. */
 public class MainActivity extends Activity implements TerminalViewClient, TerminalSessionClient {
-    private static final String TAG = "X653CConsole";
+    private static final String TAG = "Makeli";
     private static final int STATUS_MS = 10000;
 
     private static final class App {
@@ -119,10 +119,10 @@ public class MainActivity extends Activity implements TerminalViewClient, Termin
         altKey = addKey("ALT", () -> { alt = !alt; paintKeys(); });
         addKey("|", () -> sendText("|"));
         addKey("/", () -> sendText("/"));
-        addKey("\u2190", () -> sendKey(KeyEvent.KEYCODE_DPAD_LEFT));
-        addKey("\u2191", () -> sendKey(KeyEvent.KEYCODE_DPAD_UP));
-        addKey("\u2193", () -> sendKey(KeyEvent.KEYCODE_DPAD_DOWN));
-        addKey("\u2192", () -> sendKey(KeyEvent.KEYCODE_DPAD_RIGHT));
+        addArrow(180, KeyEvent.KEYCODE_DPAD_LEFT);
+        addArrow(270, KeyEvent.KEYCODE_DPAD_UP);
+        addArrow(90, KeyEvent.KEYCODE_DPAD_DOWN);
+        addArrow(0, KeyEvent.KEYCODE_DPAD_RIGHT);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -165,7 +165,7 @@ public class MainActivity extends Activity implements TerminalViewClient, Termin
         super.onDestroy();
     }
 
-    @Override public void onBackPressed() { /* this is the home screen */ }
+    @Override public void onBackPressed() { moveTaskToBack(true); /* keep the shell running */ }
 
     // ---- shell
 
@@ -213,7 +213,7 @@ public class MainActivity extends Activity implements TerminalViewClient, Termin
         String t = s.getTitle();
         // Only our own shell knows the token, so other programs' output cannot
         // open apps by printing title sequences.
-        String prefix = "x653c:" + token + ":";
+        String prefix = "makeli:" + token + ":";
         if (s != session || t == null || !t.startsWith(prefix)) return;
         String[] p = t.substring(prefix.length()).split(":", 2);
         if (p.length < 2) return;
@@ -356,6 +356,31 @@ public class MainActivity extends Activity implements TerminalViewClient, Termin
         t.setOnClickListener(v -> { v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); r.run(); });
         keys.addView(t, new LinearLayout.LayoutParams(0, -2, label.length() > 1 ? 1.4f : 1));
         return t;
+    }
+
+    /** Drawn, not text: some fonts have no arrow characters. */
+    private void addArrow(int degrees, int code) {
+        TextView t = addKey("", () -> sendKey(code));
+        t.setContentDescription(KeyEvent.keyCodeToString(code).replace("KEYCODE_DPAD_", ""));
+        t.setForeground(new android.graphics.drawable.Drawable() {
+            private final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            @Override public void draw(android.graphics.Canvas c) {
+                float s = 6 * getResources().getDisplayMetrics().density;
+                p.setColor(accent);
+                p.setStyle(android.graphics.Paint.Style.STROKE);
+                p.setStrokeWidth(s / 3);
+                c.save();
+                c.translate(getBounds().exactCenterX(), getBounds().exactCenterY());
+                c.rotate(degrees);
+                c.drawLine(-s, 0, s, 0, p);
+                c.drawLine(s, 0, s / 3, -s * .7f, p);
+                c.drawLine(s, 0, s / 3, s * .7f, p);
+                c.restore();
+            }
+            @Override public void setAlpha(int a) { }
+            @Override public void setColorFilter(android.graphics.ColorFilter f) { }
+            @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+        });
     }
 
     private void paintKeys() {

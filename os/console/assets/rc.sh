@@ -1,7 +1,7 @@
-# X653C Console: interactive shell setup (mksh reads this through $ENV)
+# MAKELI: interactive shell setup (mksh reads this through $ENV)
 _n=0
 # Ask the app to do something: a title sequence carrying this session's token.
-_x() { _n=$((_n + 1)); printf '\033]0;x653c:%s:%s:%s\007' "$X_TOKEN" "$_n" "$*"; }
+_x() { _n=$((_n + 1)); printf '\033]0;makeli:%s:%s:%s\007' "$X_TOKEN" "$_n" "$*"; }
 apps()  { _x "apps $*"; }
 open()  { [ -n "$1" ] && _x "open $*" || echo "usage: open <app name>"; }
 theme() { case $1 in red|green|blue) _x "theme $1";; *) echo "usage: theme red|green|blue";; esac; }
@@ -37,6 +37,6 @@ Pinch: text size. Long-press: copy, paste.
 EOF
 }
 _p=$(printf '\001'); _e=$(printf '\033'); _r=$(printf '\r')
-PS1="$_p$_r$_p$_e[1;31m${_p}x653c$_p$_e[0m$_p:$_p$_e[1;34m$_p\${PWD##*/}$_p$_e[0m$_p$_p$_e[1;32m$_p\$ $_p$_e[0m$_p"
+PS1="$_p$_r$_p$_e[1;31m${_p}makeli$_p$_e[0m$_p:$_p$_e[1;34m$_p\${PWD##*/}$_p$_e[0m$_p$_p$_e[1;32m$_p\$ $_p$_e[0m$_p"
 cd "$HOME"
-printf '\033[1;31m X653C\033[1;34m CONSOLE\033[0m  type \033[1;32mhelp\033[0m or \033[1;32mkali\033[0m\n\n'
+printf '\033[1;31m MAKELI\033[1;34m OS\033[0m  type \033[1;32mhelp\033[0m or \033[1;32mkali\033[0m\n\n'

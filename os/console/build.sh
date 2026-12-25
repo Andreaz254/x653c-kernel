@@ -28,7 +28,7 @@ TV=out/work/terminal-view; TE=out/work/terminal-emulator
 CP="$(w "$JAR")$SEP$TV/classes.jar$SEP$TE/classes.jar"
 find src out/work/gen -name '*.java' > out/work/sources
 javac -nowarn -encoding UTF-8 -source 8 -target 8 -bootclasspath "$(w "$JAR")$SEP$(w "$BT/core-lambda-stubs.jar")" -cp "$CP" -d out/work/classes @out/work/sources 2>&1 | grep -v "^warning\|^Note\|warnings$" || true
-[ -e out/work/classes/os/x653c/console/MainActivity.class ]
+[ -e out/work/classes/os/makeli/console/MainActivity.class ]
 (cd out/work/classes && jar cf ../app.jar .)
 "$BT/d8$BAT" --release --min-api 26 --lib "$(w "$JAR")" --output out/work/apk out/work/app.jar $TV/classes.jar $TE/classes.jar
 # armeabi-v7a is the phone; x86_64 is only for the emulator

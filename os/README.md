@@ -1,10 +1,11 @@
-# X653C OS (Android 9 base)
+# MAKELI OS (X653C, Android 9 base)
 
 The phone's own Android 9 system with our kernel, a terminal home screen and
 Kali. Hardware support stays as it is; the interface and tools are ours.
 
-- `console/`: home screen app. Terminal (Termux terminal-view/-emulator
-  0.118.0, Apache 2.0), extra keys, app drawer, red/green/blue themes.
+- `console/`: the MAKELI app. Home screen (clock, gauges, pinned apps, dock,
+  app drawer, recoloured icons) and Terminal (Termux terminal-view/-emulator
+  0.118.0, Apache 2.0), with red/green/blue themes.
   `bash os/console/build.sh` builds it with the Android SDK tools. The signing
   key is outside the repo (`../x653c-os-signing`).
 - `kali/install.sh`: unpacks the official Kali NetHunter armhf system to
@@ -12,5 +13,6 @@ Kali. Hardware support stays as it is; the interface and tools are ours.
 - `../configs/x653c_kali.config`: kernel options for Kali.
 - `../tools/logo_extract.py`, `logo_pack.py`: boot logo pictures (720x1600).
 
-Status: the console was tested on an Android 9 emulator only. The Kali
-installer, the `kali` command and the kernel options are untested.
+Status: home screen, terminal, Kali and the Kali kernel run on the phone. Not
+done: Kali tools, status bar/quick settings/Settings colours, lock screen,
+keyboard. USB Wi-Fi adapters are untested.
