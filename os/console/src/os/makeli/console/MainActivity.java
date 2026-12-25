@@ -69,12 +69,13 @@ public class MainActivity extends Activity implements TerminalViewClient, Termin
 
     private SharedPreferences prefs;
     private TerminalView term;
-    private TerminalSession session;
+    /** Static: changing the system theme recreates the screen, the shell must go on. */
+    private static TerminalSession session;
     private TextView status, ctrlKey, altKey;
     private LinearLayout keys;
     private boolean ctrl, alt, receiving;
     private int textSize, accent, battery = -1;
-    private String token;
+    private static String token;
     private volatile List<App> apps = new ArrayList<>();
     private final Handler handler = new Handler();
 
@@ -133,7 +134,10 @@ public class MainActivity extends Activity implements TerminalViewClient, Termin
         setContentView(root);
 
         applyTheme(prefs.getString("theme", "red"));
-        startShell();
+        if (session != null && session.isRunning()) {
+            session.updateTerminalSessionClient(this);
+            term.attachSession(session);
+        } else startShell();
         loadApps();
 
         IntentFilter f = new IntentFilter(Intent.ACTION_PACKAGE_ADDED);
@@ -161,7 +165,7 @@ public class MainActivity extends Activity implements TerminalViewClient, Termin
 
     @Override protected void onDestroy() {
         unregisterReceiver(packageRx);
-        if (session != null) { TerminalSession s = session; session = null; s.finishIfRunning(); }
+        if (isFinishing() && session != null) { TerminalSession s = session; session = null; s.finishIfRunning(); }
         super.onDestroy();
     }
 
@@ -176,6 +180,8 @@ public class MainActivity extends Activity implements TerminalViewClient, Termin
         try {
             copyAsset("rc.sh", bin);
             copyAsset("kali.sh", bin);
+            copyAsset("tools.sh", bin);
+            copyAsset("kalirun", bin);
         } catch (IOException e) {
             Log.e(TAG, "assets", e);
         }
@@ -197,6 +203,7 @@ public class MainActivity extends Activity implements TerminalViewClient, Termin
             byte[] b = new byte[8192];
             for (int n; (n = in.read(b)) > 0; ) out.write(b, 0, n);
         }
+        tmp.setExecutable(true, true);
         if (!tmp.renameTo(new File(dir, name))) throw new IOException("rename " + name);
     }
 
@@ -222,7 +229,7 @@ public class MainActivity extends Activity implements TerminalViewClient, Termin
         switch (c[0]) {
             case "apps": showApps(arg); break;
             case "open": open(arg); break;
-            case "theme": applyTheme(arg); break;
+            case "theme": applyTheme(arg); Look.applyToSystem(arg); break;
             case "dial": start(new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", arg, null))); break;
             case "settings": start(new Intent(Settings.ACTION_SETTINGS)); break;
             default: break;

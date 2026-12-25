@@ -1,0 +1,5 @@
+#!/system/bin/sh
+# Run the Kali program this link is named after.
+q=
+for a in "${0##*/}" "$@"; do q="$q '$(printf %s "$a" | sed "s/'/'\\\\''/g")'"; done
+exec su -c "sh $X_BIN/kali.sh $q"

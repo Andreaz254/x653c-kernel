@@ -196,7 +196,7 @@ public class HomeActivity extends Activity {
             View dot = new View(this);
             dot.setBackground(box(Look.accent(n), Look.TEXT, 11));
             dot.setContentDescription(n + " theme");
-            dot.setOnClickListener(v -> { Look.set(this, n); accent = Look.accent(n); paint(); loadApps(); });
+            dot.setOnClickListener(v -> { Look.set(this, n); Look.applyToSystem(n); accent = Look.accent(n); paint(); loadApps(); });
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(22), dp(22));
             p.leftMargin = dp(14);
             top.addView(dot, p);

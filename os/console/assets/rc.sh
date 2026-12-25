@@ -1,12 +1,15 @@
 # MAKELI: interactive shell setup (mksh reads this through $ENV)
 _n=0
+PATH=/system/bin:/system/xbin:/vendor/bin:$X_BIN/bb:$X_BIN/k
+export PATH
+case $X_SETUP in '') export X_SETUP=1; (sh "$X_BIN/tools.sh" > /dev/null 2>&1 &);; esac
 # Ask the app to do something: a title sequence carrying this session's token.
 _x() { _n=$((_n + 1)); printf '\033]0;makeli:%s:%s:%s\007' "$X_TOKEN" "$_n" "$*"; }
 apps()  { _x "apps $*"; }
 open()  { [ -n "$1" ] && _x "open $*" || echo "usage: open <app name>"; }
 theme() { case $1 in red|green|blue) _x "theme $1";; *) echo "usage: theme red|green|blue";; esac; }
 call()  { _x "dial $*"; }
-list()  { grep -i -- "${*:-.}" "$HOME/.apps"; }
+list()  { grep -i -- "${*:-.}" "${X_BIN%/*}/home/.apps"; }
 settings() { _x "settings"; }
 sysinfo() {
 	echo "kernel : $(uname -r)"
@@ -23,7 +26,8 @@ kali() {
 help() {
 	cat <<'EOF'
  kali           Kali shell (root)
- kali <cmd>     run one Kali command
+ nmap, hydra... Kali tools, by their name
+ kali <cmd>     the same, for any command
  su             Android root shell
  apps [text]    app drawer
  list [text]    app names
@@ -36,7 +40,8 @@ help() {
 Pinch: text size. Long-press: copy, paste.
 EOF
 }
+_s=\$; [ "$(id -u)" = 0 ] && _s=\#
 _p=$(printf '\001'); _e=$(printf '\033'); _r=$(printf '\r')
-PS1="$_p$_r$_p$_e[1;31m${_p}makeli$_p$_e[0m$_p:$_p$_e[1;34m$_p\${PWD##*/}$_p$_e[0m$_p$_p$_e[1;32m$_p\$ $_p$_e[0m$_p"
-cd "$HOME"
+PS1="$_p$_r$_p$_e[1;31m${_p}makeli$_p$_e[0m$_p:$_p$_e[1;34m$_p\${PWD##*/}$_p$_e[0m$_p$_p$_e[1;32m$_p$_s $_p$_e[0m$_p"
+[ -n "$X_CD" ] || { export X_CD=1; cd "$HOME"; }
 printf '\033[1;31m MAKELI\033[1;34m OS\033[0m  type \033[1;32mhelp\033[0m or \033[1;32mkali\033[0m\n\n'

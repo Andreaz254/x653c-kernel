@@ -16,6 +16,18 @@ final class Look {
     static void set(Context c, String n) {
         c.getSharedPreferences("console", Context.MODE_PRIVATE).edit().putString("theme", n).apply();
     }
+    /** Switch the whole phone: the system apps follow the palette overlays (os/theme). */
+    static void applyToSystem(String n) {
+        if (!java.util.Arrays.asList(NAMES).contains(n)) return;
+        new Thread(() -> {
+            try {
+                new ProcessBuilder("su", "-c", "cmd overlay enable-exclusive --category os.makeli.theme." + n)
+                        .redirectErrorStream(true).redirectOutput(new java.io.File("/dev/null")).start().waitFor();
+            } catch (Exception e) {
+                android.util.Log.w("Makeli", "system theme: " + e.getMessage()); // no root, or no overlays installed
+            }
+        }).start();
+    }
     static int accent(String name) { return "green".equals(name) ? GREEN : "blue".equals(name) ? BLUE : RED; }
     static int alpha(int color, int a) { return color & 0xffffff | a << 24; }
     static int dp(Context c, float v) { return Math.round(v * c.getResources().getDisplayMetrics().density); }
