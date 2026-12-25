@@ -38,4 +38,7 @@ umount "$R/proc" "$R/dev/pts" "$R/dev"; trap - EXIT
 rm -rf "${R:?}"/tmp/* "$R/root/.config" "$R/root/.cache" "$R/root/.local" "$R/root/.ash_history" "$R/var/cache/apk/"*
 
 mksquashfs "$R" "$O/alpine-terminal.img" -comp xz -b 256K -all-root -noappend -no-progress
+# the same as ext4, to test the menu on kernels without squashfs
+truncate -s 40M "$O/test-ext4.img"
+mkfs.ext4 -q -O ^metadata_csum,^orphan_file -d "$R" "$O/test-ext4.img"
 ls -l "$O"; sha256sum "$O/alpine-terminal.img"

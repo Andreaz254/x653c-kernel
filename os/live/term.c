@@ -23,7 +23,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <vterm.h>
-#include "font.h"	/* fontdata_sun12x22 from the kernel's lib/fonts */
+#include "font.h"	/* fontdata_sun12x22 from the kernel's lib/fonts; 0x1a is left, 0x1b right */
 
 #define FW 12
 #define FH 22
@@ -44,8 +44,8 @@ static int shift, ctrl, sym, dark;
 enum { K_SHIFT = 1, K_CTRL, K_SYM, K_ESC, K_TAB, K_BACK, K_ENTER, K_LEFT, K_DOWN, K_UP, K_RIGHT };
 struct key { const char *label; int code, sh, sy, w; };
 #define C(n, s, y) { NULL, n, s, y, 2 }
-static const struct key r0[] = { { "Esc", K_ESC, 0, 0, 3 }, { "Tab", K_TAB, 0, 0, 3 }, { "Ctrl", K_CTRL, 0, 0, 4 }, { "\x1b", K_LEFT, 0, 0, 2 },
-	{ "\x19", K_DOWN, 0, 0, 2 }, { "\x18", K_UP, 0, 0, 2 }, { "\x1a", K_RIGHT, 0, 0, 2 }, C('-', '_', '_'), { 0 } };
+static const struct key r0[] = { { "Esc", K_ESC, 0, 0, 3 }, { "Tab", K_TAB, 0, 0, 3 }, { "Ctrl", K_CTRL, 0, 0, 4 }, { "\x1a", K_LEFT, 0, 0, 2 },
+	{ "\x19", K_DOWN, 0, 0, 2 }, { "\x18", K_UP, 0, 0, 2 }, { "\x1b", K_RIGHT, 0, 0, 2 }, C('-', '_', '_'), { 0 } };
 static const struct key r1[] = { C('1', '!', '!'), C('2', '@', '@'), C('3', '#', '#'), C('4', '$', '$'), C('5', '%', '%'),
 	C('6', '^', '^'), C('7', '&', '&'), C('8', '*', '*'), C('9', '(', '('), C('0', ')', ')'), { 0 } };
 static const struct key r2[] = { C('q', 'Q', '~'), C('w', 'W', '`'), C('e', 'E', '{'), C('r', 'R', '}'), C('t', 'T', '['),
@@ -134,7 +134,7 @@ static int cp437(uint32_t u)
 	if (u < 127) return u;
 	for (int i = 0; i < 128; i++) if (hi[i] == u) return 128 + i;
 	switch (u) {
-	case 0x2190: return 0x1b; case 0x2191: return 0x18; case 0x2192: return 0x1a; case 0x2193: return 0x19;
+	case 0x2190: return 0x1a; case 0x2191: return 0x18; case 0x2192: return 0x1b; case 0x2193: return 0x19;
 	case 0x2018: case 0x2019: return '\''; case 0x201c: case 0x201d: return '"'; case 0x2013: case 0x2014: return '-';
 	case 0x2022: return 0x07; case 0x25bc: return 0x1f; case 0x25b2: return 0x1e; case 0x2026: return '.';
 	}
@@ -239,7 +239,7 @@ static void light(int off)
 static int start(const char *cmd)
 {
 	struct winsize ws = { .ws_row = lines, .ws_col = cols };
-	VTermColor fg, bg;
+	VTermColor fg, bg, c;
 	pid_t p;
 
 	vt = vterm_new(lines, cols);
@@ -249,6 +249,11 @@ static int start(const char *cmd)
 	vterm_color_rgb(&fg, 0x00, 0xe6, 0x76);
 	vterm_color_rgb(&bg, 0, 0, 0);
 	vterm_state_set_default_colors(vterm_obtain_state(vt), &fg, &bg);
+	/* red and blue that can be read on black */
+	vterm_color_rgb(&c, 0xff, 0x3b, 0x4e);
+	vterm_state_set_palette_color(vterm_obtain_state(vt), 1, &c);
+	vterm_color_rgb(&c, 0x3a, 0x7b, 0xff);
+	vterm_state_set_palette_color(vterm_obtain_state(vt), 4, &c);
 	vterm_screen_enable_altscreen(scr, 1);
 	vterm_screen_reset(scr, 1);
 	p = forkpty(&pty, NULL, NULL, &ws);
