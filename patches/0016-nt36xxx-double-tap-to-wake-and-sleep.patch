@@ -25,7 +25,7 @@ index f6edec1..53aeac2 100644
  
  #include "tpd.h"
  #include "nt36xxx.h"
-@@ -220,6 +222,69 @@ static int tpd_flag;
+@@ -220,6 +222,70 @@ static int tpd_flag;
  static struct task_struct *thread;
  static DECLARE_WAIT_QUEUE_HEAD(waiter);
  
@@ -38,14 +38,13 @@ index f6edec1..53aeac2 100644
 + * supply on meanwhile; it asks nvt_ts_gesture_latch().
 + * dt2s: with the screen on, a double tap on the status bar sends KEY_SLEEP.
 + *
-+ * Switches: /sys/module/nt36xxx/parameters/{dt2w,dt2s,dt2s_height}, and for
++ * Switches: /sys/module/nt36xxx/parameters/{dt2w,dt2s,dt2s_*}, and for
 + * dt2w also the stock /proc/gesture_function ("cc1" = on, "cc2" = off).
 + */
 +#define NVT_GESTURE_DOUBLE_CLICK	15
 +#define NVT_CMD_GESTURE_MODE		0x13
 +#define NVT_CMD_DEEP_SLEEP		0x11
-+#define DT2S_TAP_MS			200	/* longest single tap */
-+#define DT2S_GAP_MS			300	/* longest pause between taps */
++#define DT2S_TAP_MS			250	/* longest single tap */
 +#define DT2S_MOVE_PX			40	/* most movement within a tap */
 +#define DT2S_DIST_PX			120	/* most distance between taps */
 +
@@ -53,8 +52,10 @@ index f6edec1..53aeac2 100644
 +module_param(dt2w, bool, 0644);
 +static bool dt2s = true;
 +module_param(dt2s, bool, 0644);
-+static uint dt2s_height = 80;	/* status bar is 64 px high, plus a margin */
++static uint dt2s_height = 110;	/* status bar is 64 px high; real taps land lower */
 +module_param(dt2s_height, uint, 0644);
++static uint dt2s_gap = 500;	/* ms, longest pause between taps */
++module_param(dt2s_gap, uint, 0644);
 +
 +static struct wakeup_source nvt_gesture_ws;
 +static char nvt_last_gesture;
@@ -141,7 +142,7 @@ index f6edec1..53aeac2 100644
 +	}
 +
 +	if (have_tap &&
-+	    !time_after(t_down, t_tap + msecs_to_jiffies(DT2S_GAP_MS)) &&
++	    !time_after(t_down, t_tap + msecs_to_jiffies(dt2s_gap)) &&
 +	    abs(start_x - tap_x) <= DT2S_DIST_PX) {
 +		have_tap = false;
 +		return true;
