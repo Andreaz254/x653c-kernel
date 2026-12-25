@@ -125,14 +125,14 @@ jobs:
         run: |
           if [ "${{ inputs.config }}" = stock ]; then
             mkdir -p out
-            cat ../repo/configs/x653c_stock.config ../repo/configs/x653c_port.config ../repo/configs/x653c_features.config > out/.config
+            cat ../repo/configs/x653c_stock.config ../repo/configs/x653c_port.config ../repo/configs/x653c_features.config ../repo/configs/x653c_kali.config > out/.config
             if [ "${{ inputs.ksu }}" = true ]; then cat ../repo/configs/x653c_ksu.config >> out/.config; fi
             make O=out olddefconfig
             # olddefconfig silently drops options with unmet dependencies.
             missing=0
             while read -r line; do
               grep -qxF "$line" out/.config || { echo "::error::not in .config: $line"; missing=1; }
-            done < <(grep '^CONFIG_' ../repo/configs/x653c_features.config)
+            done < <(cat ../repo/configs/x653c_features.config ../repo/configs/x653c_kali.config | grep '^CONFIG_')
             [ "$missing" = 0 ]
             if [ "${{ inputs.ksu }}" = true ]; then grep -E '^CONFIG_(KSU|SECCOMP)' out/.config; fi
           else
