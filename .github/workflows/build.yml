@@ -114,6 +114,11 @@ jobs:
           # then skipped its modules. Wait 10 minutes.
           sed -i '/^static int ksu_hook_watchdog/,/^}/ s/if (i < 12)/if (i < 120)/' KernelSU/kernel/runtime/ksud_integration.c
           grep -q 'if (i < 120)' KernelSU/kernel/runtime/ksud_integration.c
+          # Three presses of a volume key mean safe mode, which turns all modules
+          # off. Do not count presses in the boot menu (boot/menu/kernel.patch).
+          sed -i -e '/^static void vol_detector_event/,/^}/ s/if (value != 1)/if (value != 1 || makeli_menu_running)/' \
+            -e 's/^static void vol_detector_event(/extern bool makeli_menu_running;\n&/' KernelSU/kernel/runtime/ksud_integration.c
+          grep -q 'if (value != 1 || makeli_menu_running)' KernelSU/kernel/runtime/ksud_integration.c
           # 4.9 compat: get_random_u32() arrived in 4.11; 4.9 has get_random_int().
           grep -q get_random_u32 include/linux/random.h ||
             sed -i 's/\bget_random_u32()/get_random_int()/g' KernelSU/kernel/feature/selinux_hide.h

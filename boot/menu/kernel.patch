@@ -29,7 +29,7 @@
  #include <asm/io.h>
  #include <asm/bugs.h>
  #include <asm/setup.h>
-@@ -1007,6 +1009,45 @@
+@@ -1007,6 +1009,49 @@
  	      "See Linux Documentation/init.txt for guidance.");
  }
  
@@ -41,13 +41,17 @@
 + */
 +static DECLARE_COMPLETION(boot_menu_done);
 +static int boot_menu_exit;
++bool makeli_menu_running;	/* KernelSU: volume keys are not for safe mode */
 +
 +static int boot_menu_thread(void *unused)
 +{
 +	static char *argv[] = { "/makeli/menu", NULL };
 +	static char *envp[] = { "HOME=/", "PATH=/", NULL };
-+	int ret = call_usermodehelper(argv[0], argv, envp, UMH_WAIT_PROC);
++	int ret;
 +
++	makeli_menu_running = true;
++	ret = call_usermodehelper(argv[0], argv, envp, UMH_WAIT_PROC);
++	makeli_menu_running = false;
 +	pr_info("boot menu: exit 0x%x\n", ret);
 +	boot_menu_exit = ret;
 +	complete(&boot_menu_done);
@@ -75,7 +79,7 @@
  static noinline void __init kernel_init_freeable(void)
  {
  	/*
-@@ -1056,6 +1097,7 @@
+@@ -1056,6 +1101,7 @@
  
  	if (sys_access((const char __user *) ramdisk_execute_command, 0) != 0) {
  		ramdisk_execute_command = NULL;
