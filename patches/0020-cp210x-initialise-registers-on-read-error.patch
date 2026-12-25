@@ -4,3 +4,31 @@ Most callers ignore the error and then use the variable uninitialised.
 GCC 4.9 with this tree's -Werror refuses to build it.
 
 ---
+diff --git a/drivers/usb/serial/cp210x.c b/drivers/usb/serial/cp210x.c
+index c2b1200..6597472 100644
+--- a/drivers/usb/serial/cp210x.c
++++ b/drivers/usb/serial/cp210x.c
+@@ -472,8 +472,10 @@ static int cp210x_read_u16_reg(struct usb_serial_port *port, u8 req, u16 *val)
+ 	int err;
+ 
+ 	err = cp210x_read_reg_block(port, req, &le16_val, sizeof(le16_val));
+-	if (err)
++	if (err) {
++		*val = 0;
+ 		return err;
++	}
+ 
+ 	*val = le16_to_cpu(le16_val);
+ 
+@@ -571,8 +573,10 @@ static int cp210x_detect_swapped_line_ctl(struct usb_serial_port *port)
+ 	int err;
+ 
+ 	err = cp210x_read_u16_reg(port, CP210X_GET_LINE_CTL, &line_ctl_save);
+-	if (err)
++	if (err) {
++		*val = 0;
+ 		return err;
++	}
+ 
+ 	err = cp210x_write_u16_reg(port, CP210X_SET_LINE_CTL, 0x800);
+ 	if (err)
