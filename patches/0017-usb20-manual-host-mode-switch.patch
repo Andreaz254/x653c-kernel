@@ -6,9 +6,25 @@ The phone cannot supply 5 V: use a powered hub or a Y-cable.
 
 ---
 diff --git a/drivers/misc/mediatek/usb20/mt6765/usb20_host.c b/drivers/misc/mediatek/usb20/mt6765/usb20_host.c
-index c01e76f..bfc2486 100644
+index c01e76f..a98c7bf 100644
 --- a/drivers/misc/mediatek/usb20/mt6765/usb20_host.c
 +++ b/drivers/misc/mediatek/usb20/mt6765/usb20_host.c
+@@ -218,13 +218,13 @@ static void issue_vbus_work(int ops, int delay)
+ 				&work->dwork, msecs_to_jiffies(delay));
+ }
+ 
+-static void mt_usb_vbus_on(int delay)
++static void __maybe_unused mt_usb_vbus_on(int delay)
+ {
+ 	DBG(0, "vbus_on\n");
+ 	issue_vbus_work(VBUS_OPS_ON, delay);
+ }
+ 
+-static void mt_usb_vbus_off(int delay)
++static void __maybe_unused mt_usb_vbus_off(int delay)
+ {
+ 	DBG(0, "vbus_off\n");
+ 	issue_vbus_work(VBUS_OPS_OFF, delay);
 @@ -777,8 +777,14 @@ void mt_usb_otg_init(struct musb *musb)
  	vbus_control = 0;
  #endif

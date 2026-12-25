@@ -20,12 +20,19 @@ fetch exfat https://github.com/arter97/exfat-linux 034f47d607c441e7fb5be3eb71d7a
 git -C "$W/exfat" checkout -q FETCH_HEAD
 mkdir "$K/fs/exfat"
 cp "$W"/exfat/{Kconfig,Makefile,LICENSE,*.c,*.h} "$K/fs/exfat/"
+# Before 4.18 inode times are struct timespec. On 64-bit that is the same type
+# as timespec64, which is all the "4.9 support" upstream covers; not on ARM32.
+sed -i 's/struct timespec64/struct timespec/g' "$K"/fs/exfat/*.[ch]
 sed -i '/^source "fs\/fat\/Kconfig"/a source "fs/exfat/Kconfig"' "$K/fs/Kconfig"
 sed -i '/^obj-$(CONFIG_FAT_FS)/a obj-$(CONFIG_EXFAT_FS)	+= exfat/' "$K/fs/Makefile"
 
 fetch wg https://git.zx2c4.com/wireguard-linux-compat 3d3c92b4711b42169137b2ddf42ed4382e2babdf
 git -C "$W/wg" checkout -q FETCH_HEAD
 cp -r "$W/wg/src" "$K/net/wireguard"
+# Later 4.9 stable releases define this; 4.9.117 does not. compat.h is
+# force-included in every WireGuard file.
+sed -i '0,/^#include <linux\/version.h>$/s//&\n\n#ifndef fallthrough\n#define fallthrough do {} while (0)\n#endif/' "$K/net/wireguard/compat/compat.h"
+grep -q '^#define fallthrough' "$K/net/wireguard/compat/compat.h"
 sed -i '/^obj-$(CONFIG_NETFILTER)/a obj-$(CONFIG_WIREGUARD)	+= wireguard/' "$K/net/Makefile"
 sed -i '/^if INET$/a source "net/wireguard/Kconfig"' "$K/net/Kconfig"
 
@@ -38,6 +45,17 @@ while read -r _ f; do
 done < "$SUMS" > "$W/curl.cfg"
 (cd "$W/linux" && curl -sSfL --retry 5 --create-dirs --parallel -K "$W/curl.cfg" && sha256sum -c --quiet "$SUMS")
 cp -r "$W"/linux/{lib,include,crypto} "$K/"
+# Built in, the two upstream objects would both contain the common code and
+# clash at link time. CRYPTO_ZSTD always selects both: make them one object.
+cat > "$K/lib/zstd/Makefile" <<'M'
+obj-$(CONFIG_ZSTD_COMPRESS) += zstd_lib.o
+
+ccflags-y += -O3
+
+zstd_lib-y := fse_compress.o huf_compress.o compress.o \
+	      huf_decompress.o decompress.o \
+	      entropy_common.o fse_decompress.o zstd_common.o
+M
 # 4.9 has no scomp API (4.10): keep only the plain compressor, which zram uses.
 python3 - "$K/crypto/zstd.c" <<'PY'
 import re, sys
@@ -64,7 +82,6 @@ cat >> "$K/lib/Makefile" <<'M'
 
 obj-$(CONFIG_XXHASH)	+= xxhash.o
 obj-$(CONFIG_ZSTD_COMPRESS) += zstd/
-obj-$(CONFIG_ZSTD_DECOMPRESS) += zstd/
 M
 sed -i 's/^config CRYPTO_LZ4HC$/config CRYPTO_ZSTD\n\ttristate "Zstd compression algorithm"\n\tselect CRYPTO_ALGAPI\n\tselect ZSTD_COMPRESS\n\tselect ZSTD_DECOMPRESS\n\thelp\n\t  This is the zstd algorithm (backport from 4.18).\n\n&/' "$K/crypto/Kconfig"
 echo 'obj-$(CONFIG_CRYPTO_ZSTD) += zstd.o' >> "$K/crypto/Makefile"
