@@ -67,6 +67,7 @@ kali)	# with a desktop
 	KEY=$(find "$R/usr/share/keyrings" -name 'kali-archive-keyring.*' | head -1)
 	echo "deb [signed-by=${KEY#"$R"}] https://http.kali.org/kali kali-rolling main contrib non-free non-free-firmware" > "$R/etc/apt/sources.list"
 	find "$R/etc/apt/sources.list.d" -type f -delete
+	mkdir -p "$R"/usr/share/man/man{1..9}	# without these folders the Java packages fail to install
 	in_root "$R" apt-get update -q
 	add xvfb xinit x11-xserver-utils xfce4-session xfce4-panel xfwm4 xfdesktop4 xfce4-settings xfce4-terminal thunar \
 		dbus-x11 onboard librsvg2-common kali-themes fonts-dejavu-core firefox-esr mousepad ristretto procps psmisc \
