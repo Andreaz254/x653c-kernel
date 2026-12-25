@@ -1,0 +1,6 @@
+Subject: [PATCH] USB: serial: cp210x: set the value when a register read fails
+
+Most callers ignore the error and then use the variable uninitialised.
+GCC 4.9 with this tree's -Werror refuses to build it.
+
+---
