@@ -1,0 +1,89 @@
+Subject: [PATCH] module: load built-in copies of the connectivity drivers
+
+Wi-Fi, Bluetooth, GPS and FM loaded only when a KernelSU or Magisk script ran.
+Link the modules into the image and use them when vendor init loads the stock
+files of the same name. Also accept the stock fpsgo.ko.
+
+---
+diff --git a/kernel/module.c b/kernel/module.c
+index 24ae074..5fcb9ba 100644
+--- a/kernel/module.c
++++ b/kernel/module.c
+@@ -61,6 +61,7 @@
+ #include <linux/pfn.h>
+ #include <linux/bsearch.h>
+ #include <linux/dynamic_debug.h>
++#include <linux/firmware.h>
+ #include <uapi/linux/module.h>
+ #include "module-internal.h"
+ 
+@@ -1306,6 +1307,13 @@ static int check_version(Elf_Shdr *sechdrs,
+ 	return 1;
+ 
+ bad_version:
++	/*
++	 * X653C: the vendor's fpsgo.ko only sets one hook. Every symbol it
++	 * imports matches this kernel, except the CRC of struct module.
++	 */
++	if (!strcmp(mod->name, "fpsgo") &&
++	    !strcmp(symname, VMLINUX_SYMBOL_STR(module_layout)))
++		return 1;
+ 	pr_warn("%s: disagrees about version of symbol %s\n",
+ 	       mod->name, symname);
+ 	return 0;
+@@ -3813,6 +3821,47 @@ SYSCALL_DEFINE3(init_module, void __user *, umod,
+ 	return load_module(&info, uargs, 0);
+ }
+ 
++/*
++ * X653C: the connectivity modules in /vendor/lib/modules were built for the
++ * vendor's kernel and cannot load here. Matching builds are linked into this
++ * image (CONFIG_EXTRA_FIRMWARE); when a file of the same name is loaded, use
++ * the built-in copy. Drivers then load on every boot from the vendor's own
++ * init scripts, without needing root scripts or /data.
++ */
++extern struct builtin_fw __start_builtin_fw[];
++extern struct builtin_fw __end_builtin_fw[];
++
++static void use_builtin_module(int fd, void **hdr, loff_t *size)
++{
++	struct builtin_fw *fw;
++	struct dentry *dentry;
++	char name[64];
++	void *buf;
++	struct fd f = fdget(fd);
++
++	if (!f.file)
++		return;
++	dentry = f.file->f_path.dentry;
++	spin_lock(&dentry->d_lock);
++	strlcpy(name, dentry->d_name.name, sizeof(name));
++	spin_unlock(&dentry->d_lock);
++	fdput(f);
++
++	for (fw = __start_builtin_fw; fw != __end_builtin_fw; fw++) {
++		if (strcmp(name, fw->name))
++			continue;
++		buf = vmalloc(fw->size);
++		if (!buf)
++			return;
++		memcpy(buf, fw->data, fw->size);
++		vfree(*hdr);
++		*hdr = buf;
++		*size = fw->size;
++		pr_info("x653c: using the built-in %s\n", name);
++		return;
++	}
++}
++
+ SYSCALL_DEFINE3(finit_module, int, fd, const char __user *, uargs, int, flags)
+ {
+ 	struct load_info info = { };
+@@ -3834,6 +3883,7 @@ SYSCALL_DEFINE3(finit_module, int, fd, const char __user *, uargs, int, flags)
+ 				       READING_MODULE);
+ 	if (err)
+ 		return err;
++	use_builtin_module(fd, &hdr, &size);
+ 	info.hdr = hdr;
+ 	info.len = size;
+ 

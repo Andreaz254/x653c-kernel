@@ -1,12 +1,13 @@
 Subject: [PATCH] usb20: manual OTG host mode switch
 
-The device tree has no ID pin node, so nothing would ever select host mode.
-Add /sys/module/usb20_host/parameters/host_mode (Y/N). Needs USB_MTK_OTG=y.
-The phone cannot supply 5 V: use a powered hub or a Y-cable.
+The ID pin node in the device tree has no interrupt, so nothing would ever
+select host mode. Add /sys/module/usb20_host/parameters/host_mode (Y/N).
+Needs USB_MTK_OTG=y. The phone cannot supply 5 V: use a powered hub or a
+Y-cable.
 
 ---
 diff --git a/drivers/misc/mediatek/usb20/mt6765/usb20_host.c b/drivers/misc/mediatek/usb20/mt6765/usb20_host.c
-index c01e76f..a98c7bf 100644
+index c01e76f..848182e 100644
 --- a/drivers/misc/mediatek/usb20/mt6765/usb20_host.c
 +++ b/drivers/misc/mediatek/usb20/mt6765/usb20_host.c
 @@ -218,13 +218,13 @@ static void issue_vbus_work(int ops, int delay)
@@ -25,24 +26,42 @@ index c01e76f..a98c7bf 100644
  {
  	DBG(0, "vbus_off\n");
  	issue_vbus_work(VBUS_OPS_OFF, delay);
-@@ -777,8 +777,14 @@ void mt_usb_otg_init(struct musb *musb)
+@@ -744,6 +744,17 @@ static int iddig_int_init(void)
+ 	return 0;
+ }
+ 
++/* X653C: the device tree has the ID pin node, but without an interrupt */
++static bool __maybe_unused iddig_has_irq(void)
++{
++	struct device_node *np = of_find_compatible_node(NULL, NULL,
++					"mediatek,usb_iddig_bi_eint");
++	bool ret = np && of_find_property(np, "interrupts", NULL);
++
++	of_node_put(np);
++	return ret;
++}
++
+ void mt_usb_otg_init(struct musb *musb)
+ {
+ 	/* BYPASS OTG function in special mode */
+@@ -777,8 +788,14 @@ void mt_usb_otg_init(struct musb *musb)
  	vbus_control = 0;
  #endif
  #else
 -	DBG(0, "host controlled by IDDIG\n");
 -	iddig_int_init();
-+	if (of_find_compatible_node(NULL, NULL, "mediatek,usb_iddig_bi_eint")) {
++	if (iddig_has_irq()) {
 +		DBG(0, "host controlled by IDDIG\n");
 +		iddig_int_init();
 +	} else {
-+		/* X653C: no ID pin in the device tree, see host_mode */
++		/* see host_mode */
 +		DBG(0, "host controlled by the host_mode parameter\n");
 +		typec_control = 1;
 +	}
  	vbus_control = 1;
  #endif
  
-@@ -917,6 +923,51 @@ static struct kernel_param_ops option_param_ops = {
+@@ -917,6 +934,51 @@ static struct kernel_param_ops option_param_ops = {
  	.get = param_get_int,
  };
  module_param_cb(option, &option_param_ops, &option, 0644);
