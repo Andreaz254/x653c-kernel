@@ -29,16 +29,18 @@
  #include <asm/io.h>
  #include <asm/bugs.h>
  #include <asm/setup.h>
-@@ -1007,6 +1009,36 @@
+@@ -1007,6 +1009,45 @@
  	      "See Linux Documentation/init.txt for guidance.");
  }
  
 +/*
 + * MAKELI boot menu: run /makeli/menu once, before the root file system is
 + * mounted. It restarts the phone itself for recovery and the like; when it
-+ * exits, fails or takes too long, Android starts as usual.
++ * exits, fails or takes too long, Android starts as usual. Exit code 42: it
++ * mounted another system, run it once more as process 1 to start that.
 + */
 +static DECLARE_COMPLETION(boot_menu_done);
++static int boot_menu_exit;
 +
 +static int boot_menu_thread(void *unused)
 +{
@@ -47,30 +49,38 @@
 +	int ret = call_usermodehelper(argv[0], argv, envp, UMH_WAIT_PROC);
 +
 +	pr_info("boot menu: exit 0x%x\n", ret);
++	boot_menu_exit = ret;
 +	complete(&boot_menu_done);
 +	return 0;
 +}
 +
-+static void __init boot_menu(void)
++static bool __init boot_menu(void)
 +{
 +	/* not for charging while off, factory modes or alarms */
 +	if (get_boot_mode() != NORMAL_BOOT ||
 +	    sys_access((const char __user *) "/makeli/menu", 0) != 0)
-+		return;
++		return false;
 +	if (IS_ERR(kthread_run(boot_menu_thread, NULL, "boot_menu")))
-+		return;
-+	if (!wait_for_completion_timeout(&boot_menu_done, 660 * HZ))
++		return false;
++	if (!wait_for_completion_timeout(&boot_menu_done, 660 * HZ)) {
 +		pr_err("boot menu: no answer, starting Android\n");
++		return false;
++	}
++	if (boot_menu_exit != 42 << 8)
++		return false;
++	ramdisk_execute_command = "/makeli/menu";
++	return true;
 +}
 +
  static noinline void __init kernel_init_freeable(void)
  {
  	/*
-@@ -1056,6 +1088,7 @@
+@@ -1056,6 +1097,7 @@
  
  	if (sys_access((const char __user *) ramdisk_execute_command, 0) != 0) {
  		ramdisk_execute_command = NULL;
-+		boot_menu();
- 		prepare_namespace();
+-		prepare_namespace();
++		if (!boot_menu())
++			prepare_namespace();
  	}
  

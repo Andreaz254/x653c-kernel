@@ -1,0 +1,27 @@
+name: Live images
+on:
+  push:
+    paths: ['os/live/**', '.github/workflows/live.yml', 'boot/menu/**']
+  workflow_dispatch:
+jobs:
+  alpine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq qemu-user-static binfmt-support squashfs-tools e2fsprogs gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
+      # quick check of the boot menu, without waiting for the kernel build
+      - name: Boot menu
+        run: |
+          mkdir -p k/lib/fonts
+          curl -fsSL --retry 5 -o k/lib/fonts/font_8x16.c https://raw.githubusercontent.com/torvalds/linux/v4.9/lib/fonts/font_8x16.c
+          bash boot/menu/build.sh k out
+      - name: Alpine terminal
+        run: sudo bash os/live/build.sh out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live
+          path: out/

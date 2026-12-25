@@ -4,13 +4,20 @@
  * (boot/menu/kernel.patch). Exit = start Android. It draws on /dev/fb0 and
  * reads the volume and power keys and the touch screen.
  *
+ * "Other systems" lists disk images on the memory card and starts one live:
+ * the image is mounted read-only with a layer in memory on top. Exit code 42
+ * then tells the kernel to run this program again as process 1, which hands
+ * over to the image's own init.
+ *
  * "menu test" draws and reads input but never restarts the phone.
+ * "menu try <folder>" uses a folder as the card and mounts its first image.
  */
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fb.h>
 #include <linux/input.h>
+#include <linux/loop.h>
 #include <linux/reboot.h>
 #include <poll.h>
 #include <signal.h>
@@ -24,6 +31,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/sysmacros.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #include "font.h"	/* fontdata_8x16 from the kernel's lib/fonts */
@@ -33,9 +41,16 @@
 #define WAIT_IDLE 60	/* the same after a key was pressed */
 #define HARD_LIMIT 600	/* never keep the phone from starting */
 
-enum { ANDROID, RECOVERY, FASTBOOT, POWEROFF, COUNT };
-static const char *const names[COUNT] = { "MAKELI OS", "RECOVERY", "FASTBOOT", "POWER OFF" };
-static const char *const notes[COUNT] = { "Start Android", "TWRP", "Connect to a PC", "" };
+#define OTHER_OS 42	/* exit code, see kernel.patch */
+#define VISIBLE 5	/* rows on the screen */
+#define MAX_ROWS 33
+
+enum { ANDROID, OTHER, RECOVERY, FASTBOOT, POWEROFF, BACK, IMAGE };
+struct row { char name[64], note[40]; uint32_t accent; int id; };
+static struct row rows[MAX_ROWS];
+static char paths[MAX_ROWS][300];	/* of the images */
+static const char *kinds[MAX_ROWS];	/* file system, NULL: cannot start it */
+static int count, sel, top, in_list;
 
 #define RED 0xff3b4e
 #define GREEN 0x00e676
@@ -43,7 +58,6 @@ static const char *const notes[COUNT] = { "Start Android", "TWRP", "Connect to a
 #define TEXT 0xe8ecf4
 #define DIM 0x8a93a6
 #define PANEL 0x0b0e14
-static const uint32_t accents[COUNT] = { GREEN, BLUE, BLUE, RED };
 
 static struct fb_var_screeninfo vi;
 static struct fb_fix_screeninfo fi;
@@ -87,10 +101,10 @@ static void text(int x, int y, int s, uint32_t c, const char *t)
 					rect(x + b * s, y + r * s, s, s, c);
 }
 
-static int row_y(int i) { return H * 34 / 100 + i * (H * 12 / 100); }
-static int row_h(void) { return H * 10 / 100; }
+static int row_y(int i) { return H * 28 / 100 + i * (H * 11 / 100); }
+static int row_h(void) { return H * 95 / 1000; }
 
-static void draw(int sel, int left, const char *status)
+static void draw(int left, const char *status)
 {
 	int m = W / 12, s = W / 180;	/* 4 on a 720 pixel wide screen */
 	char b[64];
@@ -101,15 +115,22 @@ static void draw(int sel, int left, const char *status)
 	rect(W / 3, 0, W / 3, 6, GREEN);
 	rect(W / 3 * 2, 0, W - W / 3 * 2, 6, BLUE);
 	text(m, H * 12 / 100, s * 2, RED, "MAKELI");
-	text(m, H * 21 / 100, s - 1 ? s - 1 : 1, DIM, "BOOT MENU");
-	for (int i = 0; i < COUNT; i++) {
-		int y = row_y(i), h = row_h(), on = i == sel;
+	text(m, H * 21 / 100, s - 1 ? s - 1 : 1, DIM, in_list ? "OTHER SYSTEMS" : "BOOT MENU");
+	if (sel < top) top = sel;
+	if (sel >= top + VISIBLE) top = sel - VISIBLE + 1;
+	for (int i = 0; i < VISIBLE && top + i < count; i++) {
+		const struct row *w = &rows[top + i];
+		int y = row_y(i), h = row_h(), on = top + i == sel;
+		char n[64];
 
-		rect(m, y, W - 2 * m, h, on ? accents[i] : 0x262c38);
-		rect(m + 3, y + 3, W - 2 * m - 6, h - 6, on ? accents[i] : PANEL);
-		text(m + 28, y + h / 2 - (notes[i][0] ? 15 : 8) * s, s, on ? 0 : TEXT, names[i]);
-		if (notes[i][0])
-			text(m + 28, y + h / 2 + 4 * s, s / 2 ? s / 2 : 1, on ? 0 : DIM, notes[i]);
+		snprintf(n, sizeof(n), "%s", w->name);
+		if ((int)strlen(n) > (W - 2 * m - 56) / (8 * s)) strcpy(n + (W - 2 * m - 56) / (8 * s) - 2, "..");
+
+		rect(m, y, W - 2 * m, h, on ? w->accent : 0x262c38);
+		rect(m + 3, y + 3, W - 2 * m - 6, h - 6, on ? w->accent : PANEL);
+		text(m + 28, y + h / 2 - (w->note[0] ? 15 : 8) * s, s, on ? 0 : TEXT, n);
+		if (w->note[0])
+			text(m + 28, y + h / 2 + 4 * s, s / 2 ? s / 2 : 1, on ? 0 : DIM, w->note);
 	}
 	if (status) snprintf(b, sizeof(b), "%s", status);
 	else if (left >= 0) snprintf(b, sizeof(b), "Starting MAKELI OS in %d", left);
@@ -178,24 +199,249 @@ static void restart(int cmd, const char *arg)
 	say("restart failed", errno);
 }
 
+/* ---- systems on the memory card ---- */
+#define CARD DIR_ "/card"
+#define OS DIR_ "/os"
+#define RAM DIR_ "/ram"
+#define NEW DIR_ "/new"
+static int card_on;
+
+static void card_off(void)
+{
+	if (card_on) umount2(CARD, MNT_DETACH);
+	card_on = 0;
+}
+
 static void finish(int code)
 {
+	if (code != OTHER_OS) card_off();
 	umount2(DIR_ "/sys", MNT_DETACH);
 	_exit(code);
 }
 
-static void choose(int c)
+static int mount_card(void)
 {
-	static const char *const st[COUNT] = { "Starting MAKELI OS...", "Opening recovery...", "Opening fastboot...", "Switching off..." };
+	static const char *const fs[] = { "vfat", "exfat", "ext4", NULL };
+	struct dirent *e;
+	DIR *d;
 
-	draw(c, -1, st[c]);
+	mkdir(CARD, 0755);
+	d = opendir(DIR_ "/sys/class/block");
+	while (d && !card_on && (e = readdir(d))) {
+		char p[300], b[32] = "";
+		unsigned int ma, mi;
+		int fd;
+
+		/* mmcblk0 is the phone's own storage */
+		if (strncmp(e->d_name, "mmcblk1", 7) && strncmp(e->d_name, "sd", 2)) continue;
+		snprintf(p, sizeof(p), DIR_ "/sys/class/block/%s/dev", e->d_name);
+		fd = open(p, O_RDONLY);
+		if (fd < 0) continue;
+		if (read(fd, b, sizeof(b) - 1) < 0) b[0] = 0;
+		close(fd);
+		if (sscanf(b, "%u:%u", &ma, &mi) != 2) continue;
+		unlink(DIR_ "/carddev");
+		if (mknod(DIR_ "/carddev", S_IFBLK | 0600, makedev(ma, mi))) continue;
+		for (int i = 0; fs[i] && !card_on; i++)
+			card_on = !mount(DIR_ "/carddev", CARD, fs[i], MS_RDONLY | MS_NODEV | MS_NOSUID, i ? NULL : "iocharset=utf8");
+	}
+	if (d) closedir(d);
+	if (!card_on) say("no card", errno);
+	return card_on ? 0 : -1;
+}
+
+/* The file system inside an image. */
+static const char *kind(const char *p)
+{
+	unsigned char b[2048];
+	int fd = open(p, O_RDONLY), n = fd < 0 ? 0 : read(fd, b, sizeof(b));
+
+	if (fd >= 0) close(fd);
+	if (n < (int)sizeof(b)) return NULL;
+	if (!memcmp(b, "hsqs", 4)) return "squashfs";
+	return b[1080] == 0x53 && b[1081] == 0xef ? "ext4" : NULL;
+}
+
+static struct row *add(int id, const char *name, const char *note, uint32_t accent)
+{
+	struct row *w = &rows[count++];
+
+	w->id = id;
+	w->accent = accent;
+	snprintf(w->name, sizeof(w->name), "%s", name);
+	snprintf(w->note, sizeof(w->note), "%s", note);
+	return w;
+}
+
+static void main_rows(void)
+{
+	count = sel = top = in_list = 0;
+	add(ANDROID, "MAKELI OS", "Start Android", GREEN);
+	add(OTHER, "OTHER SYSTEMS", "On the memory card", BLUE);
+	add(RECOVERY, "RECOVERY", "TWRP", BLUE);
+	add(FASTBOOT, "FASTBOOT", "Connect to a PC", BLUE);
+	add(POWEROFF, "POWER OFF", "", RED);
+}
+
+static void image_rows(void)
+{
+	static const char *const dirs[] = { CARD, CARD "/MAKELI", NULL };
+
+	count = sel = top = 0;
+	in_list = 1;
+	for (int i = 0; dirs[i]; i++) {
+		DIR *d = opendir(dirs[i]);
+		struct dirent *e;
+
+		while (d && (e = readdir(d)) && count < MAX_ROWS - 1) {
+			char *x = strrchr(e->d_name, '.'), note[40];
+			struct stat st;
+			int k = count;
+
+			if (!x || x == e->d_name || (strcasecmp(x, ".img") && strcasecmp(x, ".squashfs") && strcasecmp(x, ".iso"))) continue;
+			if (snprintf(paths[k], sizeof(paths[k]), "%s/%s", dirs[i], e->d_name) >= (int)sizeof(paths[k])) continue;
+			if (stat(paths[k], &st) || !S_ISREG(st.st_mode)) continue;
+			kinds[k] = kind(paths[k]);
+			snprintf(note, sizeof(note), kinds[k] ? "Try live, %d MB" : "Not made for this phone", (int)(st.st_size >> 20) + 1);
+			*x = 0;
+			add(IMAGE, e->d_name, note, kinds[k] ? GREEN : RED);
+		}
+		if (d) closedir(d);
+	}
+	add(BACK, "BACK", !card_on ? "No memory card found" : count ? "" : "No systems on the card", BLUE);
+}
+
+static void undo(void)
+{
+	umount2(NEW, MNT_DETACH);
+	umount2(RAM, MNT_DETACH);
+	umount2(OS, MNT_DETACH);
+}
+
+/* 0: has a program for this phone's processor to start with */
+static int check_init(void)
+{
+	int s = 0;
+	pid_t p = fork();
+
+	if (!p) {
+		unsigned char b[20] = "";
+		int fd;
+
+		if (chroot(NEW) || chdir("/")) _exit(1);
+		fd = open("/sbin/init", O_RDONLY);
+		if (fd < 0) fd = open("/init", O_RDONLY);
+		if (fd < 0 || read(fd, b, sizeof(b)) != sizeof(b)) _exit(1);
+		if (b[0] == '#' && b[1] == '!') _exit(0);
+		_exit(memcmp(b, "\177ELF\1", 5) || b[18] != 40 ? 2 : 0);	/* 32-bit ARM */
+	}
+	if (p < 0 || waitpid(p, &s, 0) < 0 || !WIFEXITED(s)) return 1;
+	return WEXITSTATUS(s);
+}
+
+/* Mount image k and a memory layer at NEW. Returns an error text or NULL. */
+static const char *prepare(int k)
+{
+	struct loop_info64 li;
+	const char *err = NULL;
+	char p[64];
+	int img, ctl, lo = -1, n = -1;
+
+	if (!kinds[k]) return "Not made for this phone";
+	mkdir(OS, 0755);
+	mkdir(RAM, 0755);
+	mkdir(NEW, 0755);
+	mknod(DIR_ "/loop-control", S_IFCHR | 0600, makedev(10, 237));
+	ctl = open(DIR_ "/loop-control", O_RDWR | O_CLOEXEC);
+	if (ctl >= 0) n = ioctl(ctl, LOOP_CTL_GET_FREE);
+	if (ctl >= 0) close(ctl);
+	if (n < 0) { say("loop-control", errno); return "No loop device"; }
+	snprintf(p, sizeof(p), DIR_ "/loop%d", n);
+	mknod(p, S_IFBLK | 0600, makedev(7, n));
+	img = open(paths[k], O_RDONLY | O_CLOEXEC);
+	if (img >= 0) lo = open(p, O_RDONLY | O_CLOEXEC);
+	if (lo < 0 || ioctl(lo, LOOP_SET_FD, img)) {
+		say("loop", errno);
+		err = "Cannot read the image";
+	} else {
+		memset(&li, 0, sizeof(li));
+		li.lo_flags = LO_FLAGS_READ_ONLY | LO_FLAGS_AUTOCLEAR;
+		if (ioctl(lo, LOOP_SET_STATUS64, &li)) say("loop status", errno);
+		if (mount(p, OS, kinds[k], MS_RDONLY, strcmp(kinds[k], "ext4") ? NULL : "noload")) {
+			say("image mount", errno);
+			err = "The image is damaged";
+			ioctl(lo, LOOP_CLR_FD, 0);
+		}
+	}
+	if (img >= 0) close(img);
+	if (lo >= 0) close(lo);
+	if (err) return err;
+
+	if (mount("tmpfs", RAM, "tmpfs", 0, "size=60%,mode=755") || mkdir(RAM "/up", 0755) || mkdir(RAM "/work", 0755) ||
+	    mount("overlay", NEW, "overlay", 0, "lowerdir=" OS ",upperdir=" RAM "/up,workdir=" RAM "/work")) {
+		say("overlay", errno);
+		undo();
+		return "Cannot make the live layer";
+	}
+	n = check_init();
+	if (n) {
+		undo();
+		return n == 2 ? "Made for another processor" : "Nothing to start in it";
+	}
+	return NULL;
+}
+
+/* Process 1 after "other system" was chosen: change to the new root. */
+static void hand_over(void)
+{
+	static char *const argv[] = { "init", NULL };
+	static char *const envp[] = { "HOME=/", "TERM=linux", "PATH=/sbin:/usr/sbin:/bin:/usr/bin", "MAKELI=live", NULL };
+
+	mkdir(NEW "/media", 0755);
+	mkdir(NEW "/media/card", 0755);
+	if (mount(CARD, NEW "/media/card", NULL, MS_MOVE, NULL)) say("card move", errno);
+	if (chdir(NEW) || mount(".", "/", NULL, MS_MOVE, NULL) || chroot(".") || chdir("/")) say("new root", errno);
+	else {
+		execve("/sbin/init", argv, envp);
+		execve("/init", argv, envp);
+	}
+	/* leaving process 1 would crash the kernel: restart to the menu */
+	sleep(2);
+	restart(LINUX_REBOOT_CMD_RESTART, NULL);
+	for (;;) pause();
+}
+
+/* Returns a message to show when the choice did not leave the menu. */
+static const char *choose(void)
+{
+	static const char *const st[] = { "Starting MAKELI OS...", "Looking for systems...", "Opening recovery...", "Opening fastboot...", "Switching off...", "", "Starting, please wait..." };
+	int c = rows[sel].id;
+	const char *err;
+
+	if (st[c][0]) draw(-1, st[c]);
 	say(test ? "test choice" : "choice", c);
+	switch (c) {
+	case OTHER:
+		if (!card_on) mount_card();
+		image_rows();
+		return NULL;
+	case BACK:
+		card_off();
+		main_rows();
+		return NULL;
+	case IMAGE:
+		err = prepare(sel);
+		if (err) return err;
+		if (test) { undo(); return "Test: it would start now"; }
+		finish(OTHER_OS);
+	}
 	if (test || c == ANDROID) finish(0);
 	if (c == RECOVERY) {
-		if (request_recovery()) { say("no misc partition", 0); return; }
+		if (request_recovery()) { say("no misc partition", 0); return "Recovery is not available"; }
 		restart(LINUX_REBOOT_CMD_RESTART2, "recovery");
 	} else if (c == FASTBOOT) restart(LINUX_REBOOT_CMD_RESTART2, "bootloader");
 	else restart(LINUX_REBOOT_CMD_POWER_OFF, NULL);
+	return "That did not work";
 }
 
 static void light(void)
@@ -222,16 +468,34 @@ static int now(void) { return now_ms() / 1000; }
 int main(int argc, char **argv)
 {
 	struct pollfd in[16];
-	int maxx[16], maxy[16], x[16], y[16], n = 0, sel = ANDROID, touched = 0, shown = -2, end, dirty = 1;
+	int maxx[16], maxy[16], x[16], y[16], n = 0, touched = 0, shown = -2, end, dirty = 1;
+	const char *msg = NULL;
 	char p[300];
 
-	test = argc > 1 && !strcmp(argv[1], "test");
+	if (getpid() == 1) hand_over();
+	test = argc > 1;
 	mkdir(DIR_, 0755);
 	mkdir(DIR_ "/sys", 0755);
 	mknod(DIR_ "/kmsg", S_IFCHR | 0600, makedev(1, 11));
 	signal(SIGALRM, too_long);
 	alarm(HARD_LIMIT);
 	if (mount("sysfs", DIR_ "/sys", "sysfs", 0, NULL)) { say("sysfs", errno); return 1; }
+
+	if (argc > 2 && !strcmp(argv[1], "try")) {
+		mkdir(CARD, 0755);
+		card_on = !mount(argv[2], CARD, NULL, MS_BIND, NULL);
+		image_rows();
+		for (int i = 0; i < count; i++) printf("%s | %s\n", rows[i].name, rows[i].note);
+		for (int i = 0; i < count; i++)
+			if (rows[i].id == IMAGE && kinds[i]) {
+				msg = prepare(i);
+				printf("%s: %s\n", rows[i].name, msg ? msg : "ready");
+				fflush(stdout);
+				finish(msg ? 1 : OTHER_OS);
+			}
+		finish(1);
+	}
+	main_rows();
 
 	fbfd = node(DIR_ "/sys/class/graphics/fb0/dev", "fb0", S_IFCHR);
 	if (fbfd < 0 || ioctl(fbfd, FBIOGET_VSCREENINFO, &vi) || ioctl(fbfd, FBIOGET_FSCREENINFO, &fi) || vi.bits_per_pixel != 32) {
@@ -266,9 +530,13 @@ int main(int argc, char **argv)
 	for (;;) {
 		int left = end - now(), press = 0;
 
-		if (left <= 0) choose(ANDROID);
+		if (left <= 0) {
+			card_off();
+			main_rows();
+			choose();
+		}
 		if (dirty || (!touched && left != shown)) {
-			draw(sel, touched ? -1 : left, NULL);
+			draw(touched ? -1 : left, msg);
 			shown = left;
 			dirty = 0;
 		}
@@ -280,10 +548,11 @@ int main(int argc, char **argv)
 			if (!(in[i].revents & POLLIN)) continue;
 			while (read(in[i].fd, &e, sizeof(e)) == sizeof(e)) {
 				if (e.type == EV_KEY && e.value == 1 && (e.code == KEY_VOLUMEUP || e.code == KEY_VOLUMEDOWN)) {
-					sel = (sel + (e.code == KEY_VOLUMEUP ? COUNT - 1 : 1)) % COUNT;
+					sel = (sel + (e.code == KEY_VOLUMEUP ? count - 1 : 1)) % count;
+					msg = NULL;
 					press = 1;
 				} else if (e.type == EV_KEY && e.value == 1 && e.code == KEY_POWER) {
-					choose(sel);
+					msg = choose();
 					press = 1;
 				} else if (e.type == EV_ABS && e.code == ABS_MT_POSITION_X && maxx[i]) x[i] = e.value;
 				else if (e.type == EV_ABS && e.code == ABS_MT_POSITION_Y && maxy[i]) y[i] = e.value;
@@ -297,10 +566,13 @@ int main(int argc, char **argv)
 					x[i] = y[i] = -1;
 					if (!fresh) continue;
 					press = 1;
-					for (int k = 0; k < COUNT; k++)
+					for (int k = 0; k < VISIBLE && top + k < count; k++)
 						if (ty >= row_y(k) && ty < row_y(k) + row_h()) {
-							if (k == sel && touched) choose(k);
-							sel = k;
+							int same = top + k == sel && touched;
+
+							sel = top + k;
+							msg = same ? choose() : NULL;
+							break;
 						}
 				}
 			}

@@ -1,0 +1,15 @@
+#!/bin/sh
+# First program of the live system: started by the boot menu as process 1.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs dev /dev
+mkdir -p /dev/pts /dev/shm
+mount -t devpts -o gid=5,mode=620 devpts /dev/pts
+mount -t tmpfs -o mode=1777 shm /dev/shm
+mount -t tmpfs -o mode=755 run /run
+mount -t tmpfs -o mode=1777 tmp /tmp
+hostname alpine
+ip link set lo up
+echo "makeli-live: starting Alpine" > /dev/kmsg
+exec /bin/busybox init
