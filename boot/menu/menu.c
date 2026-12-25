@@ -210,7 +210,14 @@ static void light(void)
 }
 
 static void too_long(int s) { (void)s; finish(0); }
-static int now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec; }
+static int now_ms(void)
+{
+	struct timespec t;
+
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (int)(t.tv_sec % 1000000) * 1000 + t.tv_nsec / 1000000;
+}
+static int now(void) { return now_ms() / 1000; }
 
 int main(int argc, char **argv)
 {
@@ -283,7 +290,7 @@ int main(int argc, char **argv)
 				else if (e.type == EV_SYN && e.code == SYN_REPORT && x[i] >= 0 && y[i] >= 0) {
 					/* A tap selects; tapping the selected entry again starts it. */
 					static int last;
-					int ty = (long)y[i] * H / (maxy[i] + 1), ms = e.time.tv_sec * 1000 + e.time.tv_usec / 1000;
+					int ty = (long)y[i] * H / (maxy[i] + 1), ms = now_ms();
 					int fresh = !last || ms - last > 250;
 
 					last = ms ? ms : 1;

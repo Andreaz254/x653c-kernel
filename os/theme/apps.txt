@@ -1,0 +1,16 @@
+# system apps to patch: package, options for patch.py
+com.transsion
+com.android.settings
+com.android.contacts
+com.android.phone
+com.android.server.telecom
+com.android.documentsui
+com.transsion.calculator
+com.transsion.deskclock
+com.transsion.soundrecorder
+com.transsion.fmradio
+com.transsion.powercenter
+com.transsion.phonemanager
+com.transsion.smartpanel
+com.transsion.systemupdate
+com.android.systemui --accent-only
