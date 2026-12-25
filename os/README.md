@@ -8,11 +8,16 @@ Kali. Hardware support stays as it is; the interface and tools are ours.
   0.118.0, Apache 2.0), with red/green/blue themes.
   `bash os/console/build.sh` builds it with the Android SDK tools. The signing
   key is outside the repo (`../x653c-os-signing`).
+  `KeyboardService` is a full PC keyboard for any app.
+- `theme/`: makes the system apps follow the red/green/blue palette. `patch.py`
+  edits the apps in `apps.txt`, `palette.py` builds the overlays, `install.sh`
+  installs or undoes both from TWRP. Patched apps are not in the repo.
+- `lock/nolock`: removes a broken screen lock.
+- `../boot/menu/`: boot menu inside the kernel image.
 - `kali/install.sh`: unpacks the official Kali NetHunter armhf system to
   `/data/local/nhsystem/kali-armhf`. The `kali` command in the console enters it.
 - `../configs/x653c_kali.config`: kernel options for Kali.
 - `../tools/logo_extract.py`, `logo_pack.py`: boot logo pictures (720x1600).
 
-Status: home screen, terminal, Kali and the Kali kernel run on the phone. Not
-done: Kali tools, status bar/quick settings/Settings colours, lock screen,
-keyboard. USB Wi-Fi adapters are untested.
+Status: all of the above runs on the phone. Not done: Metasploit, lock screen
+colours, a few Settings icons. USB Wi-Fi adapters are untested.
