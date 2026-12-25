@@ -110,6 +110,10 @@ jobs:
           # volume presses, not one held key: ignore autorepeat (value 2).
           sed -i '/^static void vol_detector_event/,/^}/ s/if (!value)/if (value != 1)/' KernelSU/kernel/runtime/ksud_integration.c
           grep -q 'if (value != 1)' KernelSU/kernel/runtime/ksud_integration.c
+          # /data can open late (encrypted, 90 s seen); KernelSU gave up after 60 s and
+          # then skipped its modules. Wait 10 minutes.
+          sed -i '/^static int ksu_hook_watchdog/,/^}/ s/if (i < 12)/if (i < 120)/' KernelSU/kernel/runtime/ksud_integration.c
+          grep -q 'if (i < 120)' KernelSU/kernel/runtime/ksud_integration.c
           # 4.9 compat: get_random_u32() arrived in 4.11; 4.9 has get_random_int().
           grep -q get_random_u32 include/linux/random.h ||
             sed -i 's/\bget_random_u32()/get_random_int()/g' KernelSU/kernel/feature/selinux_hide.h
