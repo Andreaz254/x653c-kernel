@@ -262,7 +262,10 @@ static int start(const char *cmd)
 		setenv("HOME", "/root", 1);
 		if (chdir("/root")) {}
 		if (cmd) execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
-		else execl("/bin/sh", "-sh", (char *)NULL);
+		else {
+			execl("/bin/bash", "-bash", (char *)NULL);
+			execl("/bin/sh", "-sh", (char *)NULL);
+		}
 		_exit(127);
 	}
 	if (p < 0) { say("no terminal", errno); return -1; }

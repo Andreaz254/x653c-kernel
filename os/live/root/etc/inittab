@@ -1,3 +1,3 @@
-::respawn:/usr/bin/makeli-term
+::respawn:/usr/lib/makeli/makeli-term
 ::ctrlaltdel:/sbin/reboot
-::shutdown:/bin/sync
+::shutdown:/usr/lib/makeli/busybox sync

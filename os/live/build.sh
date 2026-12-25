@@ -1,44 +1,79 @@
 #!/bin/bash
-# Build the Alpine terminal image. Needs root, curl, squashfs-tools and
-# qemu-user-static with binfmt. usage: build.sh <out folder>
+# Build a live image for the boot menu. Needs root, curl, squashfs-tools,
+# qemu-user-static with binfmt, and mmdebstrap for Debian.
+# usage: build.sh alpine|debian|void|openwrt <out folder>
 set -euo pipefail
-H=$(cd "$(dirname "$0")" && pwd); mkdir -p "$1"; O=$(realpath "$1"); W=$(mktemp -d); R=$W/root
-VER=3.25.1; SUM=8613f913a130001b88e2477f6c032da5c170eb7854aff9a5f3e25c6225235469
-F=alpine-minirootfs-$VER-armv7.tar.gz
-curl -fsSL --retry 5 -o "$W/$F" "https://dl-cdn.alpinelinux.org/alpine/v${VER%.*}/releases/armv7/$F"
-echo "$SUM  $W/$F" | sha256sum -c
+N=$1; H=$(cd "$(dirname "$0")" && pwd); mkdir -p "$2"; O=$(realpath "$2"); W=$(mktemp -d); R=$W/root
+get() { # url sha256 file
+	curl -fsSL --retry 5 -o "$3" "$1"; echo "$2  $3" | sha256sum -c
+}
+in_root() { env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root chroot "$@"; }
+ALP=3.25.1
+get "https://dl-cdn.alpinelinux.org/alpine/v${ALP%.*}/releases/armv7/alpine-minirootfs-$ALP-armv7.tar.gz" \
+	8613f913a130001b88e2477f6c032da5c170eb7854aff9a5f3e25c6225235469 "$W/alpine.tgz"
+
+# the terminal and a busybox, static so that they run in every system
+T=$W/tools; mkdir "$T"; tar xzf "$W/alpine.tgz" -C "$T"; cp /etc/resolv.conf "$T/etc/"
 curl -fsSL --retry 5 -o "$W/font.c" https://raw.githubusercontent.com/torvalds/linux/v4.9/lib/fonts/font_sun12x22.c
-mkdir "$R"; tar xzf "$W/$F" -C "$R"
-cp /etc/resolv.conf "$R/etc/resolv.conf"
+sed -n '/fontdata_sun12x22\[/,/^};/p' "$W/font.c" | sed 's/FONTDATAMAX/11264/' > "$T/tmp/font.h"
+grep -q '^};' "$T/tmp/font.h"
+cp "$H/term.c" "$T/tmp/"
+in_root "$T" apk add -q --no-cache gcc musl-dev linux-headers libvterm-dev libvterm-static busybox-static
+in_root "$T" gcc -static -O2 -s -Wall -Wextra -Werror -I/tmp -o /tmp/makeli-term /tmp/term.c -lvterm
 
-chroot "$R" /sbin/apk add --no-cache libvterm ncurses-terminfo-base htop nano less file mc usbutils
-# the terminal, compiled in a copy so that the compiler stays out of the image
-cp -a "$R" "$W/dev"
-sed -n '/fontdata_sun12x22\[/,/^};/p' "$W/font.c" | sed 's/FONTDATAMAX/11264/' > "$W/dev/tmp/font.h"
-grep -q '^};' "$W/dev/tmp/font.h"
-cp "$H/term.c" "$W/dev/tmp/"
-chroot "$W/dev" /sbin/apk add --no-cache gcc musl-dev linux-headers libvterm-dev
-chroot "$W/dev" gcc -O2 -s -Wall -Wextra -Werror -I/tmp -o /tmp/makeli-term /tmp/term.c -lvterm
-install -m755 "$W/dev/tmp/makeli-term" "$R/usr/bin/makeli-term"
+mkdir "$R"
+case $N in
+alpine)
+	tar xzf "$W/alpine.tgz" -C "$R"; cp /etc/resolv.conf "$R/etc/"
+	in_root "$R" apk add -q --no-cache ncurses-terminfo-base htop nano less file mc usbutils
+	try="htop, mc, nano, lsusb" ;;
+debian)
+	mmdebstrap --arch=armhf --variant=minbase --keyring=/usr/share/keyrings/debian-archive-keyring.gpg \
+		--include=nano,less,procps,htop,mc,usbutils,python3-minimal \
+		--dpkgopt='path-exclude=/usr/share/man/*' --dpkgopt='path-exclude=/usr/share/locale/*' \
+		--dpkgopt='path-exclude=/usr/share/doc/*' --dpkgopt='path-exclude=/usr/share/info/*' \
+		trixie "$R" https://deb.debian.org/debian
+	rm -rf "$R"/var/lib/apt/lists/* "$R"/var/cache/apt/*.bin
+	try="htop, mc, nano, python3, dpkg -l" ;;
+void)
+	get https://repo-default.voidlinux.org/live/current/void-armv7l-musl-ROOTFS-20250202.tar.xz \
+		fb55f4d3406d61ddd935a42e327dea9800bc80ba78b7095e11b5ca42c20daa4f "$W/void.txz"
+	tar xJf "$W/void.txz" -C "$R"; cp /etc/resolv.conf "$R/etc/"
+	in_root "$R" xbps-install -Syu xbps
+	in_root "$R" xbps-install -y htop nano less
+	rm -rf "$R"/var/cache/xbps/* "$R"/usr/share/man/* "$R"/usr/share/doc/* "$R"/usr/share/locale/*
+	try="htop, nano, xbps-query -l" ;;
+openwrt)
+	get https://downloads.openwrt.org/releases/25.12.7/targets/armsr/armv7/openwrt-25.12.7-armsr-armv7-rootfs.tar.gz \
+		e934fa5941bf3c2e7c5bf45850e30d22af579b517d3d1c10d751ad227801a0d7 "$W/openwrt.tgz"
+	tar xzf "$W/openwrt.tgz" -C "$R"
+	rm -rf "$R"/lib/modules/*	# for its own kernel
+	try="top, vi, ls /etc/config" ;;
+*) echo "unknown system: $N"; exit 1 ;;
+esac
 
+# the same start-up, terminal and power commands for all
+M=$R/usr/lib/makeli
+mkdir -p "$M" "$R/etc/profile.d" "$R/media/card" "$R/root"
+rm -f "$R/etc/inittab" "$R/etc/hostname" "$R/etc/resolv.conf"
 cp -r "$H/root/." "$R/"
-rm "$R/sbin/init"; mv "$R/sbin/init.makeli" "$R/sbin/init"; chmod 755 "$R/sbin/init"
-sed -i 's/\r$//' "$R/sbin/init" "$R/etc/inittab" "$R/etc/profile.d/makeli.sh"
-mkdir -p "$R/media/card"
-: > "$R/etc/resolv.conf"
+install -m755 "$T/tmp/makeli-term" "$M/makeli-term"; install -m755 "$T/bin/busybox.static" "$M/busybox"; chmod 755 "$M/init"
+echo "$try" > "$M/try"; echo "$N" > "$R/etc/hostname"; : > "$R/etc/resolv.conf"
+rm -f "$R"/{sbin,usr/sbin,bin,usr/bin}/{init,reboot,poweroff,halt}
+ln -s /usr/lib/makeli/init "$R/sbin/init"
+for c in reboot poweroff halt; do printf '#!/bin/sh\nexec /usr/lib/makeli/busybox %s "$@"\n' $c > "$R/sbin/$c"; chmod 755 "$R/sbin/$c"; done
 
-# pictures of the terminal, to look at before trying it on a phone
-mount --bind /dev "$R/dev"; mount -t devpts devpts "$R/dev/pts" -o ptmxmode=666,newinstance; mount -t proc proc "$R/proc"
-trap 'umount "$R/proc" "$R/dev/pts" "$R/dev" 2>/dev/null || true' EXIT
-chroot "$R" /usr/bin/makeli-term shot /tmp/shell.ppm 'exec sh -l' $'ls /\nuname -m\n'
-chroot "$R" /usr/bin/makeli-term shot /tmp/htop.ppm 'exec htop'
-chroot "$R" /usr/bin/makeli-term shot /tmp/mc.ppm 'exec mc'
-mv "$R"/tmp/*.ppm "$O/"
-umount "$R/proc" "$R/dev/pts" "$R/dev"; trap - EXIT
-rm -rf "${R:?}"/tmp/* "$R/root/.config" "$R/root/.cache" "$R/root/.local" "$R/root/.ash_history" "$R/var/cache/apk/"*
+# pictures of it, to look at before trying it on a phone
+mkdir -p "$R/dev" "$R/proc"
+mount --bind /dev "$R/dev"; mount -t devpts devpts "$R/dev/pts" -o ptmxmode=666,newinstance; mount -t proc proc "$R/proc"; mount -t tmpfs tmpfs "$R/tmp"
+off() { umount "$R/tmp" "$R/proc" "$R/dev/pts" "$R/dev" 2>/dev/null || true; }
+trap off EXIT
+L=/bin/sh; [ ! -e "$R/bin/bash" ] || L=/bin/bash
+in_root "$R" /usr/lib/makeli/makeli-term shot /tmp/shell.ppm "exec $L -l" $'cat /etc/hostname\nuname -m\ntype reboot\n'
+in_root "$R" /usr/lib/makeli/makeli-term shot /tmp/top.ppm 'command -v htop && exec htop; exec top'
+for i in shell top; do cp "$R/tmp/$i.ppm" "$O/$N-$i.ppm"; done
+off; trap - EXIT
+rm -rf "$R"/root/.config "$R"/root/.cache "$R"/root/.local "$R"/root/.*history
 
-mksquashfs "$R" "$O/alpine-terminal.img" -comp xz -b 256K -all-root -noappend -no-progress
-# the same as ext4, to test the menu on kernels without squashfs
-truncate -s 40M "$O/test-ext4.img"
-mkfs.ext4 -q -O ^metadata_csum,^orphan_file -d "$R" "$O/test-ext4.img"
-ls -l "$O"; sha256sum "$O/alpine-terminal.img"
+mksquashfs "$R" "$O/$N.img" -comp xz -b 1M -noappend -no-progress -quiet
+ls -l "$O"; sha256sum "$O/$N.img"

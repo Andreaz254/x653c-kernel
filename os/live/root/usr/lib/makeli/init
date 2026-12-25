@@ -1,0 +1,16 @@
+#!/usr/lib/makeli/busybox sh
+# First program of the live system: started by the boot menu as process 1.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+B=/usr/lib/makeli/busybox
+$B mount -t proc proc /proc
+$B mount -t sysfs sysfs /sys
+$B mount -t devtmpfs dev /dev
+$B mkdir -p /dev/pts /dev/shm
+$B mount -t devpts -o gid=5,mode=620 devpts /dev/pts
+$B mount -t tmpfs -o mode=1777 shm /dev/shm
+$B mount -t tmpfs -o mode=755 run /run
+$B mount -t tmpfs -o mode=1777 tmp /tmp
+$B hostname -F /etc/hostname
+$B ip link set lo up
+echo "makeli-live: starting $($B cat /etc/hostname)" > /dev/kmsg
+exec $B init
