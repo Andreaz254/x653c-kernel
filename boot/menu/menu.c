@@ -4,7 +4,9 @@
  * (boot/menu/kernel.patch). Exit = start Android. It draws on /dev/fb0 and
  * reads the volume and power keys and the touch screen.
  *
- * "Other systems" lists disk images on the memory card and starts one live:
+ * "Other systems" lists disk images on the memory card and on a USB drive
+ * (it switches the port to host mode and keeps looking for one meanwhile) and
+ * starts one live:
  * the image is mounted read-only with a layer in memory on top. Exit code 42
  * then tells the kernel to run this program again as process 1, which hands
  * over to the image's own init.
@@ -199,55 +201,142 @@ static void restart(int cmd, const char *arg)
 	say("restart failed", errno);
 }
 
-/* ---- systems on the memory card ---- */
-#define CARD DIR_ "/card"
+/* ---- systems on the memory card or a USB drive ---- */
 #define OS DIR_ "/os"
 #define RAM DIR_ "/ram"
 #define NEW DIR_ "/new"
-static int card_on;
+#define SOURCES 2
+static struct source {
+	const char *dir, *prefix, *live;	/* mounted at, disk name, place in the started system */
+	int on;
+	char dev[32];		/* mounted partition */
+	unsigned int seen;	/* which partitions there were at the last try */
+} src[SOURCES] = {
+	{ .dir = DIR_ "/card", .prefix = "mmcblk1", .live = "/media/card" },	/* mmcblk0 is the phone's own storage */
+	{ .dir = DIR_ "/usb", .prefix = "sd", .live = "/media/usb" },
+};
+#define CARD src[0].dir
 
-static void card_off(void)
+static int put(const char *p, const char *v)
 {
-	if (card_on) umount2(CARD, MNT_DETACH);
-	card_on = 0;
+	int fd = open(p, O_WRONLY), ok = fd >= 0 && write(fd, v, strlen(v)) > 0;
+
+	if (fd >= 0) close(fd);
+	return ok ? 0 : -1;
+}
+
+/* The phone cannot see what is plugged in, so the port is switched by hand. */
+static void usb_host(int on)
+{
+	static int is;
+
+	if (is == on || test) return;
+	is = on;
+	/* the driver waits for this signal from Android's init */
+	if (on) put(DIR_ "/sys/module/musb_hdrc/parameters/kernel_init_done", "1");
+	if (put(DIR_ "/sys/module/usb20_host/parameters/host_mode", on ? "Y" : "N")) say("usb host", errno);
+}
+
+static void source_off(struct source *s)
+{
+	if (s->on) umount2(s->dir, MNT_DETACH);
+	s->on = 0;
+	s->seen = 0;
+	s->dev[0] = 0;
+}
+
+static void sources_off(void)
+{
+	for (int i = 0; i < SOURCES; i++) source_off(&src[i]);
+	usb_host(0);
 }
 
 static void finish(int code)
 {
-	if (code != OTHER_OS) card_off();
+	if (code != OTHER_OS) sources_off();
 	umount2(DIR_ "/sys", MNT_DETACH);
 	_exit(code);
 }
 
-static int mount_card(void)
+static int mount_part(struct source *s, const char *name)
 {
 	static const char *const fs[] = { "vfat", "exfat", "ext4", NULL };
+	char p[300], b[32] = "";
+	unsigned int ma, mi;
+	int fd;
+
+	snprintf(p, sizeof(p), DIR_ "/sys/class/block/%s/dev", name);
+	fd = open(p, O_RDONLY);
+	if (fd < 0) return 0;
+	if (read(fd, b, sizeof(b) - 1) < 0) b[0] = 0;
+	close(fd);
+	if (sscanf(b, "%u:%u", &ma, &mi) != 2) return 0;
+	unlink(DIR_ "/carddev");
+	if (mknod(DIR_ "/carddev", S_IFBLK | 0600, makedev(ma, mi))) return 0;
+	for (int i = 0; fs[i]; i++)
+		if (!mount(DIR_ "/carddev", s->dir, fs[i], MS_RDONLY | MS_NODEV | MS_NOSUID, i ? NULL : "iocharset=utf8")) {
+			snprintf(s->dev, sizeof(s->dev), "%.31s", name);
+			return s->on = 1;
+		}
+	return 0;
+}
+
+/* Mount what is there now. Returns whether anything changed. */
+static int look(struct source *s)
+{
+	char names[16][32], best[32] = "";
+	unsigned int seen = 0;
+	int n = 0, there = 0, was = s->on;
 	struct dirent *e;
-	DIR *d;
+	DIR *d = opendir(DIR_ "/sys/class/block");
 
-	mkdir(CARD, 0755);
-	d = opendir(DIR_ "/sys/class/block");
-	while (d && !card_on && (e = readdir(d))) {
-		char p[300], b[32] = "";
-		unsigned int ma, mi;
-		int fd;
+	while (d && (e = readdir(d))) {
+		unsigned int h = 5381;
 
-		/* mmcblk0 is the phone's own storage */
-		if (strncmp(e->d_name, "mmcblk1", 7) && strncmp(e->d_name, "sd", 2)) continue;
-		snprintf(p, sizeof(p), DIR_ "/sys/class/block/%s/dev", e->d_name);
-		fd = open(p, O_RDONLY);
-		if (fd < 0) continue;
-		if (read(fd, b, sizeof(b) - 1) < 0) b[0] = 0;
-		close(fd);
-		if (sscanf(b, "%u:%u", &ma, &mi) != 2) continue;
-		unlink(DIR_ "/carddev");
-		if (mknod(DIR_ "/carddev", S_IFBLK | 0600, makedev(ma, mi))) continue;
-		for (int i = 0; fs[i] && !card_on; i++)
-			card_on = !mount(DIR_ "/carddev", CARD, fs[i], MS_RDONLY | MS_NODEV | MS_NOSUID, i ? NULL : "iocharset=utf8");
+		if (strncmp(e->d_name, s->prefix, strlen(s->prefix)) || strlen(e->d_name) > 31) continue;
+		for (const char *c = e->d_name; *c; c++) h = h * 33 + (unsigned char)*c;
+		seen += h;
+		if (!strcmp(e->d_name, s->dev)) there = 1;
+		if (n < 16) strcpy(names[n++], e->d_name);
 	}
 	if (d) closedir(d);
-	if (!card_on) say("no card", errno);
-	return card_on ? 0 : -1;
+	if (s->on && !there) source_off(s);
+	if (s->on || seen == s->seen) return s->on != was;
+	s->seen = seen;
+	mkdir(s->dir, 0755);
+	/* in order of name: sda, sda1, sda2... Prefer one that holds images. */
+	for (int pass = 0; pass < 2 && !s->on; pass++) {
+		char last[32] = "";
+
+		if (pass && !best[0]) break;
+		if (pass) { mount_part(s, best); break; }
+		for (int i = 0; i < n; i++) {
+			int k = -1;
+			char p[64];
+
+			for (int j = 0; j < n; j++)
+				if (strcmp(names[j], last) > 0 && (k < 0 || strcmp(names[j], names[k]) < 0)) k = j;
+			if (k < 0) break;
+			strcpy(last, names[k]);
+			if (!mount_part(s, last)) continue;
+			snprintf(p, sizeof(p), "%s/MAKELI", s->dir);
+			if (!access(p, F_OK)) break;
+			if (!best[0]) strcpy(best, last);
+			umount2(s->dir, MNT_DETACH);
+			s->on = 0;
+			s->dev[0] = 0;
+		}
+	}
+	if (s->on) say(s->dir, 0);
+	return s->on != was;
+}
+
+static int look_all(void)
+{
+	int changed = 0;
+
+	for (int i = 0; i < SOURCES; i++) changed |= look(&src[i]);
+	return changed;
 }
 
 /* The file system inside an image. */
@@ -277,7 +366,7 @@ static void main_rows(void)
 {
 	count = sel = top = in_list = 0;
 	add(ANDROID, "MAKELI OS", "Start Android", GREEN);
-	add(OTHER, "OTHER SYSTEMS", "On the memory card", BLUE);
+	add(OTHER, "OTHER SYSTEMS", "Memory card or USB drive", BLUE);
 	add(RECOVERY, "RECOVERY", "TWRP", BLUE);
 	add(FASTBOOT, "FASTBOOT", "Connect to a PC", BLUE);
 	add(POWEROFF, "POWER OFF", "", RED);
@@ -285,13 +374,22 @@ static void main_rows(void)
 
 static void image_rows(void)
 {
-	static const char *const dirs[] = { CARD, CARD "/MAKELI", NULL };
+	char keep[64] = "";
+	int again = in_list;
 
+	/* the list was refreshed: stay on the same entry */
+	if (again && sel < count) strcpy(keep, rows[sel].name);
 	count = sel = top = 0;
 	in_list = 1;
-	for (int i = 0; dirs[i]; i++) {
-		DIR *d = opendir(dirs[i]);
+	for (int i = 0; i < 2 * SOURCES; i++) {
+		struct source *s = &src[i / 2];
+		char dir[64];
+		DIR *d;
 		struct dirent *e;
+
+		if (!s->on) continue;
+		snprintf(dir, sizeof(dir), "%s%s", s->dir, i & 1 ? "/MAKELI" : "");
+		d = opendir(dir);
 
 		while (d && (e = readdir(d)) && count < MAX_ROWS - 1) {
 			char *x = strrchr(e->d_name, '.'), note[40];
@@ -299,16 +397,17 @@ static void image_rows(void)
 			int k = count;
 
 			if (!x || x == e->d_name || (strcasecmp(x, ".img") && strcasecmp(x, ".squashfs") && strcasecmp(x, ".iso"))) continue;
-			if (snprintf(paths[k], sizeof(paths[k]), "%s/%s", dirs[i], e->d_name) >= (int)sizeof(paths[k])) continue;
+			if (snprintf(paths[k], sizeof(paths[k]), "%s/%s", dir, e->d_name) >= (int)sizeof(paths[k])) continue;
 			if (stat(paths[k], &st) || !S_ISREG(st.st_mode)) continue;
 			kinds[k] = kind(paths[k]);
-			snprintf(note, sizeof(note), kinds[k] ? "Try live, %d MB" : "Not made for this phone", (int)(st.st_size >> 20) + 1);
+			snprintf(note, sizeof(note), kinds[k] ? "Try live, %d MB, %s" : "Not made for this phone", (int)(st.st_size >> 20) + 1, i / 2 ? "USB" : "card");
 			*x = 0;
 			add(IMAGE, e->d_name, note, kinds[k] ? GREEN : RED);
 		}
 		if (d) closedir(d);
 	}
-	add(BACK, "BACK", !card_on ? "No memory card found" : count ? "" : "No systems on the card", BLUE);
+	add(BACK, "BACK", !src[0].on && !src[1].on ? "Plug in a card or USB drive" : count ? "" : "No systems found", BLUE);
+	for (int i = 0; again && i < count; i++) if (!strcmp(rows[i].name, keep)) sel = i;
 }
 
 static void undo(void)
@@ -398,8 +497,14 @@ static void hand_over(void)
 	static char *const envp[] = { "HOME=/", "TERM=linux", "PATH=/sbin:/usr/sbin:/bin:/usr/bin", "MAKELI=live", NULL };
 
 	mkdir(NEW "/media", 0755);
-	mkdir(NEW "/media/card", 0755);
-	if (mount(CARD, NEW "/media/card", NULL, MS_MOVE, NULL)) say("card move", errno);
+	for (int i = 0; i < SOURCES; i++) {
+		char p[64];
+
+		snprintf(p, sizeof(p), NEW "%s", src[i].live);
+		mkdir(p, 0755);
+		/* process 1 is a new start of this program: "on" is not known here */
+		if (mount(src[i].dir, p, NULL, MS_MOVE, NULL)) say(src[i].live, errno);
+	}
 	if (chdir(NEW) || mount(".", "/", NULL, MS_MOVE, NULL) || chroot(".") || chdir("/")) say("new root", errno);
 	else {
 		execve("/sbin/init", argv, envp);
@@ -422,11 +527,12 @@ static const char *choose(void)
 	say(test ? "test choice" : "choice", c);
 	switch (c) {
 	case OTHER:
-		if (!card_on) mount_card();
+		usb_host(1);
+		look_all();
 		image_rows();
 		return NULL;
 	case BACK:
-		card_off();
+		sources_off();
 		main_rows();
 		return NULL;
 	case IMAGE:
@@ -468,7 +574,7 @@ static int now(void) { return now_ms() / 1000; }
 int main(int argc, char **argv)
 {
 	struct pollfd in[16];
-	int maxy[16], slot[16], n = 0, touched = 0, shown = -2, end, dirty = 1;
+	int maxy[16], slot[16], n = 0, touched = 0, shown = -2, end, dirty = 1, looked = 0;
 	static struct { int down, isnew, y; } s[16][10];	/* fingers on each device */
 	const char *msg = NULL;
 	char p[300];
@@ -484,7 +590,7 @@ int main(int argc, char **argv)
 
 	if (argc > 2 && !strcmp(argv[1], "try")) {
 		mkdir(CARD, 0755);
-		card_on = !mount(argv[2], CARD, NULL, MS_BIND, NULL);
+		src[0].on = !mount(argv[2], CARD, NULL, MS_BIND, NULL);
 		image_rows();
 		for (int i = 0; i < count; i++) printf("%s | %s\n", rows[i].name, rows[i].note);
 		for (int i = 0; i < count; i++)
@@ -533,9 +639,17 @@ int main(int argc, char **argv)
 		int left = end - now(), press = 0;
 
 		if (left <= 0) {
-			card_off();
+			sources_off();
 			main_rows();
 			choose();
+		}
+		if (in_list && !test && now() != looked) {
+			looked = now();
+			if (look_all()) {
+				image_rows();
+				dirty = 1;
+				end = now() + WAIT_IDLE;
+			}
 		}
 		if (dirty || (!touched && left != shown)) {
 			draw(touched ? -1 : left, msg);
