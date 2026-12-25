@@ -1,0 +1,313 @@
+Subject: [PATCH] NT36xxx: double tap to wake, status bar double tap to sleep
+
+dt2w: on screen-off put the touch firmware in gesture mode (0x13) instead of
+deep sleep (0x11), keep its IRQ on as a wake source and report the firmware's
+double-click gesture (id 15) as KEY_WAKEUP. The stock kernel does the same but
+reports KEY_F13 and leaves the rest to a Transsion app. The LCM driver keeps
+the panel bias on meanwhile, since panel and touch are one chip.
+
+dt2s: detect a double tap on the status bar and report KEY_SLEEP.
+
+Both on by default; switches in /sys/module/nt36xxx/parameters, and the stock
+/proc/gesture_function ("cc1"/"cc2") for dt2w.
+
+---
+diff --git a/drivers/input/touchscreen/mediatek/NT36xxx/nt36xxx.c b/drivers/input/touchscreen/mediatek/NT36xxx/nt36xxx.c
+index f6edec1..53aeac2 100644
+--- a/drivers/input/touchscreen/mediatek/NT36xxx/nt36xxx.c
++++ b/drivers/input/touchscreen/mediatek/NT36xxx/nt36xxx.c
+@@ -27,6 +27,8 @@
+ #include <linux/of_irq.h>
+ #include <linux/sched.h>
+ #include <linux/kthread.h>
++#include <linux/pm_wakeup.h>
++#include <linux/moduleparam.h>
+ 
+ #include "tpd.h"
+ #include "nt36xxx.h"
+@@ -220,6 +222,69 @@ static int tpd_flag;
+ static struct task_struct *thread;
+ static DECLARE_WAIT_QUEUE_HEAD(waiter);
+ 
++/*
++ * X653C double-tap gestures.
++ *
++ * dt2w: with the screen off, the touch firmware runs in its gesture mode and
++ * reports a double tap, which is sent as KEY_WAKEUP. The panel and the touch
++ * controller are one chip (NT36525B), so the LCM driver must leave the bias
++ * supply on meanwhile; it asks nvt_ts_gesture_latch().
++ * dt2s: with the screen on, a double tap on the status bar sends KEY_SLEEP.
++ *
++ * Switches: /sys/module/nt36xxx/parameters/{dt2w,dt2s,dt2s_height}, and for
++ * dt2w also the stock /proc/gesture_function ("cc1" = on, "cc2" = off).
++ */
++#define NVT_GESTURE_DOUBLE_CLICK	15
++#define NVT_CMD_GESTURE_MODE		0x13
++#define NVT_CMD_DEEP_SLEEP		0x11
++#define DT2S_TAP_MS			200	/* longest single tap */
++#define DT2S_GAP_MS			300	/* longest pause between taps */
++#define DT2S_MOVE_PX			40	/* most movement within a tap */
++#define DT2S_DIST_PX			120	/* most distance between taps */
++
++static bool dt2w = true;
++module_param(dt2w, bool, 0644);
++static bool dt2s = true;
++module_param(dt2s, bool, 0644);
++static uint dt2s_height = 56;	/* the status bar is 48 px high */
++module_param(dt2s_height, uint, 0644);
++
++static struct wakeup_source nvt_gesture_ws;
++static char nvt_last_gesture;
++static bool nvt_gesture_mode;	/* touch fw is suspended in gesture mode */
++static DEFINE_SPINLOCK(nvt_latch_lock);
++static bool nvt_latch_valid;
++static bool nvt_latch_on;
++
++/*
++ * Decide once per screen-off whether gesture mode is used. The LCM and touch
++ * suspend callbacks both ask and must agree, even if dt2w changes in between.
++ */
++bool nvt_ts_gesture_latch(void)
++{
++	unsigned long flags;
++	bool on;
++
++	spin_lock_irqsave(&nvt_latch_lock, flags);
++	if (!nvt_latch_valid) {
++		nvt_latch_on = dt2w && tpd_load_status == 1;
++		nvt_latch_valid = true;
++	}
++	on = nvt_latch_on;
++	spin_unlock_irqrestore(&nvt_latch_lock, flags);
++
++	return on;
++}
++
++static void nvt_ts_gesture_unlatch(void)
++{
++	unsigned long flags;
++
++	spin_lock_irqsave(&nvt_latch_lock, flags);
++	nvt_latch_valid = false;
++	spin_unlock_irqrestore(&nvt_latch_lock, flags);
++}
++
+ #ifdef CONFIG_MTK_I2C_EXTENSION
+ #if I2C_DMA_SUPPORT
+ int32_t i2c_dma_read(struct i2c_client *client, uint16_t addr,
+@@ -1086,6 +1151,109 @@ void nvt_ts_wakeup_gesture_report(uint8_t gesture_id, uint8_t *data)
+ }
+ #endif	//WAKEUP_GESTURE
+ 
++static void nvt_press_key(unsigned int key)
++{
++	input_report_key(ts->input_dev, key, 1);
++	input_sync(ts->input_dev);
++	input_report_key(ts->input_dev, key, 0);
++	input_sync(ts->input_dev);
++}
++
++/* Follow the reported fingers; true when a status bar double tap completes. */
++static bool nvt_dt2s_track(int32_t fingers, uint32_t x, uint32_t y)
++{
++	static bool down, tap_ok, have_tap;
++	static int start_x, start_y, tap_x;
++	static unsigned long t_down, t_tap;
++	unsigned long now = jiffies;
++
++	if (fingers > 0) {
++		if (!down) {
++			down = true;
++			tap_ok = fingers == 1 && y < dt2s_height;
++			start_x = x;
++			start_y = y;
++			t_down = now;
++		} else if (fingers > 1 ||
++			   abs((int)x - start_x) > DT2S_MOVE_PX ||
++			   abs((int)y - start_y) > DT2S_MOVE_PX) {
++			tap_ok = false;
++		}
++		return false;
++	}
++
++	if (!down)
++		return false;
++	down = false;
++
++	if (!dt2s || !tap_ok ||
++	    time_after(now, t_down + msecs_to_jiffies(DT2S_TAP_MS))) {
++		have_tap = false;
++		return false;
++	}
++
++	if (have_tap &&
++	    !time_after(t_down, t_tap + msecs_to_jiffies(DT2S_GAP_MS)) &&
++	    abs(start_x - tap_x) <= DT2S_DIST_PX) {
++		have_tap = false;
++		return true;
++	}
++
++	have_tap = true;
++	tap_x = start_x;
++	t_tap = now;
++	return false;
++}
++
++/* Stock interface, written by the Transsion settings: <hex id><1|2> */
++static ssize_t nvt_gesture_proc_write(struct file *file,
++	const char __user *ubuf, size_t len, loff_t *ppos)
++{
++	char buf[4] = {0};
++
++	if (len < 3)
++		return -EINVAL;
++	if (copy_from_user(buf, ubuf, 3))
++		return -EFAULT;
++
++	/* 0xcc is the double tap; other gestures are accepted and ignored */
++	if (!strncasecmp(buf, "cc", 2) && (buf[2] == '1' || buf[2] == '2')) {
++		dt2w = buf[2] == '1';
++		NVT_LOG("double tap to wake %s\n", dt2w ? "on" : "off");
++	}
++
++	return len;
++}
++
++static ssize_t nvt_gesture_proc_read(struct file *file,
++	char __user *ubuf, size_t len, loff_t *ppos)
++{
++	char buf[2] = {nvt_last_gesture, '\n'};
++
++	return simple_read_from_buffer(ubuf, len, ppos, buf, sizeof(buf));
++}
++
++static const struct file_operations nvt_gesture_proc_fops = {
++	.owner = THIS_MODULE,
++	.read = nvt_gesture_proc_read,
++	.write = nvt_gesture_proc_write,
++};
++
++static void nvt_gesture_init(void)
++{
++	struct proc_dir_entry *e;
++
++	input_set_capability(ts->input_dev, EV_KEY, KEY_WAKEUP);
++	input_set_capability(ts->input_dev, EV_KEY, KEY_SLEEP);
++	wakeup_source_init(&nvt_gesture_ws, "nvt_gesture");
++
++	e = proc_create("gesture_function", 0660, NULL, &nvt_gesture_proc_fops);
++	if (e)	/* the settings apps run as system (1000) */
++		proc_set_user(e, KUIDT_INIT(1000), KGIDT_INIT(1000));
++	else
++		NVT_ERR("create /proc/gesture_function failed\n");
++}
++
+ #define POINT_DATA_LEN 65
+ /*******************************************************
+  * Description:
+@@ -1112,6 +1280,7 @@ static int touch_event_handler(void *unused)
+ 
+ 	int32_t i = 0;
+ 	int32_t finger_cnt = 0;
++	int32_t retry = 0;
+ 
+ 	sched_setscheduler(current, SCHED_RR, &param);
+ 	do {
+@@ -1126,6 +1295,14 @@ static int touch_event_handler(void *unused)
+ 
+ 		ret = CTP_I2C_READ(ts->client, I2C_FW_Address,
+ 			point_data, POINT_DATA_LEN + 1);
++		/* a gesture can wake the system before the I2C bus is back */
++		for (retry = 0; ret < 0 && nvt_gesture_mode && retry < 10;
++		     retry++) {
++			msleep(20);
++			point_data[0] = 0;
++			ret = CTP_I2C_READ(ts->client, I2C_FW_Address,
++				point_data, POINT_DATA_LEN + 1);
++		}
+ 		if (ret < 0) {
+ 			NVT_ERR("CTP_I2C_READ failed.(%d)\n", ret);
+ 			goto XFER_ERROR;
+@@ -1146,6 +1323,14 @@ static int touch_event_handler(void *unused)
+ 			input_id = (uint8_t)(point_data[1] >> 3);
+ 			nvt_ts_wakeup_gesture_report(input_id, point_data);
+ #endif
++			input_id = (uint8_t)(point_data[1] >> 3);
++			if (nvt_gesture_mode) {
++				NVT_LOG("gesture id %d\n", input_id);
++				if (input_id == NVT_GESTURE_DOUBLE_CLICK) {
++					nvt_last_gesture = 'f'; /* as stock */
++					nvt_press_key(KEY_WAKEUP);
++				}
++			}
+ 			enable_irq(ts->client->irq);
+ 			mutex_unlock(&ts->lock);
+ 			NVT_LOG("return for interrupt after suspend...\n");
+@@ -1267,6 +1452,11 @@ static int touch_event_handler(void *unused)
+ 
+ 		input_sync(ts->input_dev);
+ 
++		if (nvt_dt2s_track(finger_cnt, input_x, input_y)) {
++			NVT_LOG("status bar double tap: sleep\n");
++			nvt_press_key(KEY_SLEEP);
++		}
++
+ XFER_ERROR:
+ 		enable_irq(ts->client->irq);
+ 
+@@ -1289,6 +1479,9 @@ static irqreturn_t nvt_ts_irq_handler(int32_t irq, void *dev_id)
+ 	tpd_flag = 1;
+ 	disable_irq_nosync(ts->client->irq);
+ 
++	if (nvt_gesture_mode)
++		__pm_wakeup_event(&nvt_gesture_ws, 2000);
++
+ #if WAKEUP_GESTURE
+ 	if (bTouchIsAwake == 0)
+ 		wake_lock_timeout(&gestrue_wakelock, msecs_to_jiffies(5000));
+@@ -1578,6 +1771,8 @@ static int32_t nvt_ts_probe(struct i2c_client *client,
+ 	wake_lock_init(&gestrue_wakelock, WAKE_LOCK_SUSPEND, "poll-wake-lock");
+ #endif
+ 
++	nvt_gesture_init();
++
+ 	sprintf(ts->phys, "input/ts");
+ 	ts->input_dev->phys = ts->phys;
+ 	ts->input_dev->id.bustype = BUS_I2C;
+@@ -1796,12 +1991,18 @@ static void nvt_ts_suspend(struct device *dev)
+ 	NVT_LOG("Enabled touch wakeup gesture\n");
+ 
+ #else // WAKEUP_GESTURE
+-	disable_irq(ts->client->irq);
++	nvt_gesture_mode = nvt_ts_gesture_latch();
++	if (!nvt_gesture_mode)
++		disable_irq(ts->client->irq);
+ 
+-	//---write i2c command to enter "deep sleep mode"---
+ 	buf[0] = EVENT_MAP_HOST_CMD;
+-	buf[1] = 0x11;
++	buf[1] = nvt_gesture_mode ? NVT_CMD_GESTURE_MODE : NVT_CMD_DEEP_SLEEP;
+ 	CTP_I2C_WRITE(ts->client, I2C_FW_Address, buf, 2);
++
++	if (nvt_gesture_mode) {
++		enable_irq_wake(ts->client->irq);
++		NVT_LOG("double tap to wake armed\n");
++	}
+ #endif // WAKEUP_GESTURE
+ 
+ 	/* release all touches */
+@@ -1861,6 +2062,14 @@ static void nvt_ts_resume(struct device *dev)
+ 
+ 	NVT_LOG("start\n");
+ 
++	if (nvt_gesture_mode) {
++		/* from here on the same as leaving deep sleep: IRQ is off */
++		disable_irq_wake(ts->client->irq);
++		disable_irq(ts->client->irq);
++		nvt_gesture_mode = false;
++	}
++	nvt_ts_gesture_unlatch();
++
+ 	/* please make sure display reset(RESX) sequence
+ 	 *and mipi dsi cmds sent before this
+ 	 */

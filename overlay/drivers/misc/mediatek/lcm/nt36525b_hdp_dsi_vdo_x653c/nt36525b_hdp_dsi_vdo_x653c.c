@@ -300,13 +300,33 @@ static void lcm_init_power(void)
 	lcm_bias_on();
 }
 
+/*
+ * The NT36525B is also the touch controller: for double tap to wake the touch
+ * driver needs the bias supply left on while the screen is off (as on stock).
+ */
+#ifdef CONFIG_TOUCHSCREEN_NT36xxx
+extern bool nvt_ts_gesture_latch(void);
+#else
+static inline bool nvt_ts_gesture_latch(void) { return false; }
+#endif
+
+static bool bias_is_off;
+
 static void lcm_resume_power(void)
 {
+	if (!bias_is_off)
+		return;
 	lcm_bias_on();
+	bias_is_off = false;
 }
 
 static void lcm_suspend_power(void)
 {
+	if (nvt_ts_gesture_latch()) {
+		LCM_LOGI("bias stays on for double tap to wake\n");
+		return;
+	}
+	bias_is_off = true;
 	disp_dts_gpio_select_state(GPIO_ENN_LOW);
 	MDELAY(5);
 	disp_dts_gpio_select_state(GPIO_ENP_LOW);
