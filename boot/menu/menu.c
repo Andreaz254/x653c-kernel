@@ -417,7 +417,7 @@ static void image_rows(void)
 			add(IMAGE, e->d_name, note, kinds[k] ? GREEN : RED);
 			save_name(p, sizeof(p), paths[k]);
 			if (!kinds[k] || stat(p, &st) || !S_ISREG(st.st_mode)) continue;
-			strcpy(paths[k + 1], paths[k]);
+			memcpy(paths[k + 1], paths[k], sizeof(paths[k]));
 			kinds[k + 1] = kinds[k];
 			saved[k + 1] = 1;
 			snprintf(note, sizeof(note), "Keeps changes, %d MB, %s", (int)(st.st_size >> 20), i / 2 ? "USB" : "card");
