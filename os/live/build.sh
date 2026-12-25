@@ -93,7 +93,7 @@ install -m755 "$T/tmp/makeli-term" "$M/makeli-term"; install -m755 "$T/bin/busyb
 if [ -d "$H/$N" ]; then
 	cp -r "$H/$N/." "$R/"
 	chmod 755 "$M/desk" "$R"/usr/local/bin/*
-	in_root "$R" glib-compile-schemas /usr/share/glib-2.0/schemas
+	in_root "$R" /usr/lib/arm-linux-gnueabihf/glib-2.0/glib-compile-schemas /usr/share/glib-2.0/schemas
 fi
 echo "$try" > "$M/try"; echo "$N" > "$R/etc/hostname"; : > "$R/etc/resolv.conf"
 rm -f "$R"/{sbin,usr/sbin,bin,usr/bin}/{init,reboot,poweroff,halt}
