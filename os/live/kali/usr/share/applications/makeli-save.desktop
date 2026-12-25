@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Keep changes
+Comment=Make room on the drive for changes to this system
+Exec=makeli-save
+Icon=document-save
+Terminal=true
+Categories=System;

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Keyboard
+Comment=On-screen keyboard on or off
+Exec=makeli-keyboard
+Icon=input-keyboard
+Terminal=false
+Categories=System;

@@ -1,0 +1,12 @@
+[org.onboard]
+layout='Compact'
+theme='Nightshade'
+show-status-icon=false
+start-minimized=false
+
+[org.onboard.window]
+docking-enabled=true
+docking-edge='bottom'
+
+[org.onboard.window.portrait]
+dock-height=520

@@ -11,6 +11,9 @@
  * then tells the kernel to run this program again as process 1, which hands
  * over to the image's own init.
  *
+ * With a file "name.save" next to "name.img" (made by makeli-save in the live
+ * system) there is a second entry, which keeps its changes in that file.
+ *
  * "menu test" draws and reads input but never restarts the phone.
  * "menu try <folder>" uses a folder as the card and mounts its first image.
  */
@@ -52,6 +55,7 @@ struct row { char name[64], note[40]; uint32_t accent; int id; };
 static struct row rows[MAX_ROWS];
 static char paths[MAX_ROWS][300];	/* of the images */
 static const char *kinds[MAX_ROWS];	/* file system, NULL: cannot start it */
+static int saved[MAX_ROWS];	/* start it with its .save file */
 static int count, sel, top, in_list;
 
 #define RED 0xff3b4e
@@ -372,13 +376,20 @@ static void main_rows(void)
 	add(POWEROFF, "POWER OFF", "", RED);
 }
 
+/* dir/name.img -> dir/name.save */
+static void save_name(char *b, size_t n, const char *image)
+{
+	snprintf(b, n, "%.*s.save", (int)(strrchr(image, '.') - image), image);
+}
+
 static void image_rows(void)
 {
 	char keep[64] = "";
+	int kept = 0;
 	int again = in_list;
 
 	/* the list was refreshed: stay on the same entry */
-	if (again && sel < count) strcpy(keep, rows[sel].name);
+	if (again && sel < count) { strcpy(keep, rows[sel].name); kept = saved[sel]; }
 	count = sel = top = 0;
 	in_list = 1;
 	for (int i = 0; i < 2 * SOURCES; i++) {
@@ -391,8 +402,8 @@ static void image_rows(void)
 		snprintf(dir, sizeof(dir), "%s%s", s->dir, i & 1 ? "/MAKELI" : "");
 		d = opendir(dir);
 
-		while (d && (e = readdir(d)) && count < MAX_ROWS - 1) {
-			char *x = strrchr(e->d_name, '.'), note[40];
+		while (d && (e = readdir(d)) && count < MAX_ROWS - 2) {
+			char *x = strrchr(e->d_name, '.'), note[40], p[310];
 			struct stat st;
 			int k = count;
 
@@ -402,12 +413,20 @@ static void image_rows(void)
 			kinds[k] = kind(paths[k]);
 			snprintf(note, sizeof(note), kinds[k] ? "Try live, %d MB, %s" : "Not made for this phone", (int)(st.st_size >> 20) + 1, i / 2 ? "USB" : "card");
 			*x = 0;
+			saved[k] = 0;
 			add(IMAGE, e->d_name, note, kinds[k] ? GREEN : RED);
+			save_name(p, sizeof(p), paths[k]);
+			if (!kinds[k] || stat(p, &st) || !S_ISREG(st.st_mode)) continue;
+			strcpy(paths[k + 1], paths[k]);
+			kinds[k + 1] = kinds[k];
+			saved[k + 1] = 1;
+			snprintf(note, sizeof(note), "Keeps changes, %d MB, %s", (int)(st.st_size >> 20), i / 2 ? "USB" : "card");
+			add(IMAGE, e->d_name, note, BLUE);
 		}
 		if (d) closedir(d);
 	}
 	add(BACK, "BACK", !src[0].on && !src[1].on ? "Plug in a card or USB drive" : count ? "" : "No systems found", BLUE);
-	for (int i = 0; again && i < count; i++) if (!strcmp(rows[i].name, keep)) sel = i;
+	for (int i = 0; again && i < count; i++) if (!strcmp(rows[i].name, keep) && (rows[i].id != IMAGE || saved[i] == kept)) sel = i;
 }
 
 static void undo(void)
@@ -438,18 +457,15 @@ static int check_init(void)
 	return WEXITSTATUS(s);
 }
 
-/* Mount image k and a memory layer at NEW. Returns an error text or NULL. */
-static const char *prepare(int k)
+/* Mount a file with a file system in it. Returns an error text or NULL. */
+static const char *attach(const char *file, const char *fs, const char *at, int rw)
 {
 	struct loop_info64 li;
 	const char *err = NULL;
 	char p[64];
-	int img, ctl, lo = -1, n = -1;
+	int img, ctl, lo = -1, n = -1, mode = (rw ? O_RDWR : O_RDONLY) | O_CLOEXEC;
 
-	if (!kinds[k]) return "Not made for this phone";
-	mkdir(OS, 0755);
-	mkdir(RAM, 0755);
-	mkdir(NEW, 0755);
+	mkdir(at, 0755);
 	mknod(DIR_ "/loop-control", S_IFCHR | 0600, makedev(10, 237));
 	ctl = open(DIR_ "/loop-control", O_RDWR | O_CLOEXEC);
 	if (ctl >= 0) n = ioctl(ctl, LOOP_CTL_GET_FREE);
@@ -457,16 +473,16 @@ static const char *prepare(int k)
 	if (n < 0) { say("loop-control", errno); return "No loop device"; }
 	snprintf(p, sizeof(p), DIR_ "/loop%d", n);
 	mknod(p, S_IFBLK | 0600, makedev(7, n));
-	img = open(paths[k], O_RDONLY | O_CLOEXEC);
-	if (img >= 0) lo = open(p, O_RDONLY | O_CLOEXEC);
+	img = open(file, mode);
+	if (img >= 0) lo = open(p, mode);
 	if (lo < 0 || ioctl(lo, LOOP_SET_FD, img)) {
 		say("loop", errno);
 		err = "Cannot read the image";
 	} else {
 		memset(&li, 0, sizeof(li));
-		li.lo_flags = LO_FLAGS_READ_ONLY | LO_FLAGS_AUTOCLEAR;
+		li.lo_flags = (rw ? 0 : LO_FLAGS_READ_ONLY) | LO_FLAGS_AUTOCLEAR;
 		if (ioctl(lo, LOOP_SET_STATUS64, &li)) say("loop status", errno);
-		if (mount(p, OS, kinds[k], MS_RDONLY, strcmp(kinds[k], "ext4") ? NULL : "noload")) {
+		if (mount(p, at, fs, rw ? MS_NOATIME : MS_RDONLY, rw || strcmp(fs, "ext4") ? NULL : "noload")) {
 			say("image mount", errno);
 			err = "The image is damaged";
 			ioctl(lo, LOOP_CLR_FD, 0);
@@ -474,10 +490,41 @@ static const char *prepare(int k)
 	}
 	if (img >= 0) close(img);
 	if (lo >= 0) close(lo);
-	if (err) return err;
+	return err;
+}
 
-	if (mount("tmpfs", RAM, "tmpfs", 0, "size=60%,mode=755") || mkdir(RAM "/up", 0755) || mkdir(RAM "/work", 0755) ||
-	    mount("overlay", NEW, "overlay", 0, "lowerdir=" OS ",upperdir=" RAM "/up,workdir=" RAM "/work")) {
+/* The layer that takes the changes: a .save file or memory. */
+static const char *layer(int k)
+{
+	char p[310];
+
+	mkdir(RAM, 0755);
+	if (!saved[k]) return mount("tmpfs", RAM, "tmpfs", 0, "size=60%,mode=755") ? "Cannot make the live layer" : NULL;
+	for (int i = 0; i < SOURCES; i++)
+		if (!strncmp(paths[k], src[i].dir, strlen(src[i].dir)) &&
+		    mount(NULL, src[i].dir, NULL, MS_REMOUNT | MS_NODEV | MS_NOSUID, NULL)) {
+			say("remount", errno);
+			return "The drive is write-protected";
+		}
+	save_name(p, sizeof(p), paths[k]);
+	return attach(p, "ext4", RAM, 1) ? "The saved changes are damaged" : NULL;
+}
+
+/* Mount image k and its layer at NEW. Returns an error text or NULL. */
+static const char *prepare(int k)
+{
+	const char *err;
+	int n;
+
+	if (!kinds[k]) return "Not made for this phone";
+	mkdir(NEW, 0755);
+	err = attach(paths[k], kinds[k], OS, 0);
+	if (err) return err;
+	err = layer(k);
+	if (err) { undo(); return err; }
+	mkdir(RAM "/up", 0755);
+	mkdir(RAM "/work", 0755);
+	if (mount("overlay", NEW, "overlay", 0, "lowerdir=" OS ",upperdir=" RAM "/up,workdir=" RAM "/work")) {
 		say("overlay", errno);
 		undo();
 		return "Cannot make the live layer";
@@ -490,7 +537,6 @@ static const char *prepare(int k)
 	return NULL;
 }
 
-/* Process 1 after "other system" was chosen: change to the new root. */
 static void hand_over(void)
 {
 	static char *const argv[] = { "init", NULL };

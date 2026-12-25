@@ -1,0 +1,21 @@
+#!/bin/sh
+# The desktop of the live system, restarted by init when it ends.
+# After three failed starts there is the plain terminal instead.
+export HOME=/root USER=root LOGNAME=root SHELL=/bin/bash LANG=C.UTF-8 DISPLAY=:0
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin XDG_RUNTIME_DIR=/run/user/0
+D=/run/makeli; mkdir -p $D /run/dbus; mkdir -p -m700 $XDG_RUNTIME_DIR
+[ "$(cat $D/fails 2>/dev/null | wc -c)" -lt 3 ] || exec /usr/lib/makeli/makeli-term
+printf x >> $D/fails
+cd /root
+[ -e /run/dbus/pid ] || dbus-daemon --system --fork
+S=$(sed -n 's/^[A-Z]:\([0-9]*x[0-9]*\).*/\1/p' /sys/class/graphics/fb0/modes 2>/dev/null | head -1)
+rm -f /run/makeli/Xvfb_screen0 /tmp/.X0-lock
+Xvfb :0 -screen 0 "${S:-720x1600}x24" -fbdir $D -nolisten tcp -s 0 > $D/x.log 2>&1 &
+X=$!
+i=0; until xsetroot -solid '#12305c' 2>/dev/null; do i=$((i + 1)); [ $i -lt 60 ] || break; sleep 0.5; done
+if [ -z "$MAKELI_TEST" ]; then
+	(while kill -0 $X 2>/dev/null; do /usr/lib/makeli/makeli-desk $D/Xvfb_screen0; sleep 1; done) &
+fi
+(sleep 90; rm -f /run/makeli/fails) &
+dbus-run-session -- xfce4-session > $D/session.log 2>&1
+kill $X; sleep 1

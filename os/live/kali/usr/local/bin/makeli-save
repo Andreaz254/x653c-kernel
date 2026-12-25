@@ -1,0 +1,24 @@
+#!/bin/bash
+# Make "name.save" next to the running image, so that the boot menu can start
+# this system with its changes kept. usage: makeli-save [size in GB, 1 to 3]
+f=$(cat /sys/block/loop*/loop/backing_file 2>/dev/null | grep -m1 -E '\.(img|squashfs|iso)$')
+s=${f%.*}.save; d=$(df --output=target "$f" 2>/dev/null | tail -1); gb=${1:-2}
+end() { echo; echo "$1"; [ -t 0 ] && read -rp "Press Enter to close. " _; exit "${2:-1}"; }
+case $gb in 1|2|3) ;; *) end "The size can be 1, 2 or 3 GB." ;; esac
+[ -e "$f" ] || end "Could not find the drive this system was started from."
+[ ! -e "$s" ] || end "There is already $s. Choose \"Keeps changes\" in the boot menu to use it."
+free=$(df --output=avail -m "$d" | tail -1)
+[ "$free" -gt $((gb * 1024 + 50)) ] || end "Only $free MB are free on the drive."
+echo "This makes a $gb GB file on the drive: $s"
+echo "Other files on it stay as they are. It takes several minutes."
+echo "Changes made in this session are not copied into it."
+read -rp "Go on? [y/N] " a; [ "$a" = y ] || [ "$a" = Y ] || end "Nothing was changed." 0
+mount -o remount,rw "$d" || end "The drive is write-protected."
+if dd if=/dev/zero of="$s.new" bs=1M count=$((gb * 1024)) conv=fsync status=progress &&
+	# without features that the phone's kernel does not know
+	mkfs.ext4 -q -F -m 0 -O ^orphan_file,^metadata_csum_seed,^64bit "$s.new" && mv "$s.new" "$s"; then
+	sync; mount -o remount,ro "$d"
+	end "Done. Restart, open OTHER SYSTEMS and choose the entry \"Keeps changes\"." 0
+fi
+rm -f "$s.new"; sync; mount -o remount,ro "$d"
+end "It did not work. Nothing was left on the drive."

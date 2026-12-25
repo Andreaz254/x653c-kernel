@@ -1,0 +1,3 @@
+#!/bin/sh
+# on-screen keyboard on or off
+pkill -x onboard || exec onboard

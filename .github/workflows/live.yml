@@ -1,7 +1,7 @@
 name: Live images
 on:
   push:
-    paths: ['os/live/**', '.github/workflows/live.yml']
+    paths: ['os/live/term.c', 'os/live/root/**']
   workflow_dispatch:
 jobs:
   image:

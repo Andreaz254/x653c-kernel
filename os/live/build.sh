@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build a live image for the boot menu. Needs root, curl, squashfs-tools,
 # qemu-user-static with binfmt, and mmdebstrap for Debian.
-# usage: build.sh alpine|debian|void|openwrt <out folder>
+# usage: build.sh alpine|debian|void|openwrt|kali <out folder>
 set -euo pipefail
 N=$1; H=$(cd "$(dirname "$0")" && pwd); mkdir -p "$2"; O=$(realpath "$2"); W=$(mktemp -d); R=$W/root
 get() { # url sha256 file
@@ -49,6 +49,34 @@ openwrt)
 	tar xzf "$W/openwrt.tgz" -C "$R"
 	rm -rf "$R"/lib/modules/*	# for its own kernel
 	try="top, vi, ls /etc/config" ;;
+kali)	# with a desktop
+	get https://http.kali.org/kali/pool/main/k/kali-archive-keyring/kali-archive-keyring_2025.3_all.deb \
+		16e36bff31c149afc2c78ac9281fa5dd18e52dbfc7fd41674b29a4b1686d877e "$W/keyring.deb"
+	dpkg-deb -x "$W/keyring.deb" "$W/keyring"
+	KEY=$(find "$W/keyring" -path '*keyrings*' -name 'kali-archive-keyring.*' -type f | head -1)
+	mmdebstrap --arch=armhf --variant=minbase --keyring="$KEY" --include=ca-certificates,kali-archive-keyring \
+		--dpkgopt='path-exclude=/usr/share/man/*' --dpkgopt='path-exclude=/usr/share/doc/*' \
+		--dpkgopt='path-exclude=/usr/share/info/*' --dpkgopt='path-exclude=/usr/share/locale/*' \
+		kali-rolling "$R" 'deb https://http.kali.org/kali kali-rolling main contrib non-free non-free-firmware'
+	# do not start services while installing
+	printf '#!/bin/sh\nexit 101\n' > "$R/usr/sbin/policy-rc.d"; chmod 755 "$R/usr/sbin/policy-rc.d"
+	cp /etc/resolv.conf "$R/etc/resolv.conf"
+	mount -t proc proc "$R/proc"; mount --bind /dev "$R/dev"; mount -t devpts devpts "$R/dev/pts" -o ptmxmode=666,newinstance
+	trap 'umount "$R/proc" "$R/dev/pts" "$R/dev"' EXIT
+	add() { in_root "$R" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends "$@"; }
+	add xvfb xinit x11-xserver-utils xfce4-session xfce4-panel xfwm4 xfdesktop4 xfce4-settings xfce4-terminal thunar \
+		dbus-x11 onboard librsvg2-common kali-themes fonts-dejavu-core firefox-esr mousepad ristretto procps psmisc \
+		usbutils pciutils kmod e2fsprogs dosfstools nano less htop bash-completion \
+		gcc libc6-dev libx11-dev libxtst-dev libxdamage-dev
+	cp "$H/desk.c" "$R/tmp/"
+	in_root "$R" gcc -O2 -s -Wall -Wextra -Werror -o /tmp/makeli-desk /tmp/desk.c -lX11 -lXtst -lXdamage
+	# shellcheck disable=SC2086
+	[ -z "${KALI_TOOLS=kali-linux-default}" ] || add $KALI_TOOLS
+	mkdir -p "$R/usr/lib/makeli"; mv "$R/tmp/makeli-desk" "$R/usr/lib/makeli/"; rm "$R/tmp/desk.c" "$R/usr/sbin/policy-rc.d"
+	in_root "$R" apt-get clean
+	find "${R:?}/var/lib/apt/lists" -type f -delete
+	umount "$R/proc" "$R/dev/pts" "$R/dev"; trap - EXIT
+	try="nmap, msfconsole, sqlmap" ;;
 *) echo "unknown system: $N"; exit 1 ;;
 esac
 
@@ -58,6 +86,11 @@ mkdir -p "$M" "$R/etc/profile.d" "$R/media/card" "$R/root"
 rm -f "$R/etc/inittab" "$R/etc/hostname" "$R/etc/resolv.conf"
 cp -r "$H/root/." "$R/"
 install -m755 "$T/tmp/makeli-term" "$M/makeli-term"; install -m755 "$T/bin/busybox.static" "$M/busybox"; chmod 755 "$M/init"
+if [ -d "$H/$N" ]; then
+	cp -r "$H/$N/." "$R/"
+	chmod 755 "$M/desk" "$R"/usr/local/bin/*
+	in_root "$R" glib-compile-schemas /usr/share/glib-2.0/schemas
+fi
 echo "$try" > "$M/try"; echo "$N" > "$R/etc/hostname"; : > "$R/etc/resolv.conf"
 rm -f "$R"/{sbin,usr/sbin,bin,usr/bin}/{init,reboot,poweroff,halt}
 ln -s /usr/lib/makeli/init "$R/sbin/init"
@@ -72,6 +105,21 @@ L=/bin/sh; [ ! -e "$R/bin/bash" ] || L=/bin/bash
 in_root "$R" /usr/lib/makeli/makeli-term shot /tmp/shell.ppm "exec $L -l" $'cat /etc/hostname\nuname -m\ntype reboot\n'
 in_root "$R" /usr/lib/makeli/makeli-term shot /tmp/top.ppm 'command -v htop && exec htop; exec top'
 for i in shell top; do cp "$R/tmp/$i.ppm" "$O/$N-$i.ppm"; done
+if [ -e "$M/desk" ]; then
+	# the desktop, without a phone: Xvfb's screen file is the picture
+	mount -t tmpfs run "$R/run"
+	(in_root "$R" /usr/bin/env MAKELI_TEST=1 /usr/lib/makeli/desk || true) &
+	sleep "${DESK_WAIT:-240}"
+	convert "xwd:$R/run/makeli/Xvfb_screen0" "$O/$N-desktop.png" || true
+	(in_root "$R" /usr/bin/env DISPLAY=:0 HOME=/root XDG_RUNTIME_DIR=/run/user/0 onboard > "$O/$N-onboard.log" 2>&1 || true) &
+	sleep 75
+	convert "xwd:$R/run/makeli/Xvfb_screen0" "$O/$N-keyboard.png" || true
+	in_root "$R" ps axo pid,args > "$O/$N-ps.txt" || true
+	cp "$R"/run/makeli/*.log "$O/" || true
+	for p in /proc/[0-9]*; do [ "$(readlink "$p/root")" != "$R" ] || kill -9 "${p#/proc/}" 2> /dev/null || true; done
+	sleep 3
+	umount -l "$R/run"
+fi
 off; trap - EXIT
 rm -rf "$R"/root/.config "$R"/root/.cache "$R"/root/.local "$R"/root/.*history
 

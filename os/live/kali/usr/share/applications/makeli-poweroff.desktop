@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Power off
+Comment=Switch the phone off
+Exec=/sbin/poweroff
+Icon=system-shutdown
+Terminal=false
+Categories=System;

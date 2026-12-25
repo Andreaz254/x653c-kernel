@@ -1,0 +1,47 @@
+# Kali with a desktop for the boot menu. Too big for an artifact: the image
+# goes to the release "kali-live".
+name: Kali image
+on:
+  push:
+    paths: ['os/live/kali/**', 'os/live/desk.c', '.github/workflows/kali.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        include: # the small one shows sooner whether the desktop works
+          - { set: desktop, tools: "" }
+          - { set: full, tools: kali-linux-default }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq qemu-user-static binfmt-support squashfs-tools mmdebstrap imagemagick
+          df -h / /mnt; sudo mkdir -p /mnt/tmp out
+      - run: sudo TMPDIR=/mnt/tmp KALI_TOOLS="$TOOLS" bash os/live/build.sh kali out
+        env:
+          TOOLS: ${{ matrix.tools }}
+      - if: matrix.set == 'full'
+        run: |
+          sudo chown -R "$USER" out; cd out; df -h / /mnt
+          # release files must be under 2 GB
+          split -b 1900M -d -a 1 kali.img kali.img.part
+          sha256sum kali.img kali.img.part* | tee kali.sha256
+          gh release view kali-live > /dev/null 2>&1 || gh release create kali-live --prerelease -t "Kali live image" -n "For the MAKELI boot menu"
+          gh release upload kali-live --clobber kali.img.part* kali.sha256
+          rm kali.img kali.img.part*
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-kali-${{ matrix.set }}
+          path: |
+            out/
+            !out/*.img*
