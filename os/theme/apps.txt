@@ -5,12 +5,13 @@ com.android.contacts
 com.android.phone
 com.android.server.telecom
 com.android.documentsui
+com.android.stk
 com.transsion.calculator
-com.transsion.deskclock
+com.transsion.deskclock --set default_background=bg
 com.transsion.soundrecorder
-com.transsion.fmradio
+com.transsion.fmradio --set black_color=text
 com.transsion.powercenter
 com.transsion.phonemanager
 com.transsion.smartpanel
 com.transsion.systemupdate
-com.android.systemui --accent-only
+com.android.systemui --accent-only --set quick_settings_panel_background=card,notification_material_background_dimmed_color=bg,drawable/os_brightness_panel_background=card,drawable/qs_background_primary=card,drawable/qs_background_primary_flashlight=card,drawable/qs_background_header=card,notification_guts_bg_color=card,notification_shade_background_color=bg

@@ -21,9 +21,11 @@ for name, (acc, bar, bg, card) in THEMES.items():
          'car_user_switcher_user_image_fgcolor': '000000',
          'primary_material_light': acc, 'primary_material_settings': bar, 'primary_material_settings_light': acc,
          'primary_dark_material_light': dim, 'primary_dark_material_settings': bar, 'primary_dark_material_settings_light': dim,
-         'primary_dark_material_light_light_status_bar': acc, 'material_deep_teal_500': dim, 'material_deep_teal_200': acc}
+         'primary_dark_material_light_light_status_bar': acc, 'material_deep_teal_500': dim, 'material_deep_teal_200': acc,
+         'notification_material_background_color': bg, 'system_notification_accent_color': acc, 'notification_primary_text_color_light': 'e8ecf4',
+         'notification_secondary_text_color_light': '9aa3b5', 'notification_default_color_light': '9aa3b5'}
     pkg = 'os.makeli.theme.' + name; w = os.path.join(out, 'work'); shutil.rmtree(w, ignore_errors=True); os.makedirs(w + '/res/values')
-    open(w + '/AndroidManifest.xml', 'w').write('<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="%s" android:versionCode="1">'
+    open(w + '/AndroidManifest.xml', 'w').write('<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="%s" android:versionCode="3">'
         '<uses-sdk android:minSdkVersion="28" android:targetSdkVersion="28"/><overlay android:targetPackage="android" android:category="makeli.theme" android:priority="1"/>'
         '<application android:hasCode="false" android:label="MAKELI %s"/></manifest>' % (pkg, name))
     open(w + '/res/values/colors.xml', 'w').write('<resources>' + ''.join('<color name="%s">#ff%s</color>' % x for x in c.items()) + '</resources>')
