@@ -8,12 +8,14 @@ the panel bias on meanwhile, since panel and touch are one chip.
 
 dt2s: detect a double tap on the status bar and report KEY_SLEEP.
 
+After screen-off, check that the touch firmware is alive and restart it if not.
+
 Both on by default; switches in /sys/module/nt36xxx/parameters, and the stock
 /proc/gesture_function ("cc1"/"cc2") for dt2w.
 
 ---
 diff --git a/drivers/input/touchscreen/mediatek/NT36xxx/nt36xxx.c b/drivers/input/touchscreen/mediatek/NT36xxx/nt36xxx.c
-index f6edec1..53aeac2 100644
+index f6edec1..fbaf460 100644
 --- a/drivers/input/touchscreen/mediatek/NT36xxx/nt36xxx.c
 +++ b/drivers/input/touchscreen/mediatek/NT36xxx/nt36xxx.c
 @@ -27,6 +27,8 @@
@@ -25,7 +27,7 @@ index f6edec1..53aeac2 100644
  
  #include "tpd.h"
  #include "nt36xxx.h"
-@@ -220,6 +222,70 @@ static int tpd_flag;
+@@ -220,6 +222,117 @@ static int tpd_flag;
  static struct task_struct *thread;
  static DECLARE_WAIT_QUEUE_HEAD(waiter);
  
@@ -84,6 +86,53 @@ index f6edec1..53aeac2 100644
 +	return on;
 +}
 +
++/*
++ * Turning the screen off soon after on can leave the touch firmware stuck in
++ * its reset state, where it ignores the gesture command. Look once it had time
++ * to settle, and if needed restart it and send the command again.
++ */
++#define NVT_GESTURE_CHECK_MS		500
++#define NVT_GESTURE_CHECK_TRIES		3
++
++static void nvt_gesture_check(struct work_struct *work);
++static DECLARE_DELAYED_WORK(nvt_gesture_check_work, nvt_gesture_check);
++static int nvt_gesture_checks;	/* left for this screen-off; ts->lock */
++
++/* Called with ts->lock held */
++static void nvt_gesture_check_later(void)
++{
++	/* no system suspend before the check has run */
++	__pm_wakeup_event(&nvt_gesture_ws, NVT_GESTURE_CHECK_MS + 1500);
++	schedule_delayed_work(&nvt_gesture_check_work,
++			      msecs_to_jiffies(NVT_GESTURE_CHECK_MS));
++}
++
++static void nvt_gesture_check(struct work_struct *work)
++{
++	uint8_t buf[4] = {0};
++	int32_t ret;
++
++	mutex_lock(&ts->lock);
++	if (!nvt_gesture_mode || nvt_gesture_checks <= 0)
++		goto out;
++	nvt_gesture_checks--;
++
++	buf[0] = EVENT_MAP_RESET_COMPLETE;
++	ret = CTP_I2C_READ(ts->client, I2C_FW_Address, buf, 2);
++	if (ret >= 0 && buf[1] > RESET_STATE_INIT && buf[1] < RESET_STATE_MAX)
++		goto out;
++
++	NVT_LOG("touch fw stuck (%d, 0x%02x), restarting it\n", ret, buf[1]);
++	nvt_bootloader_reset();
++	nvt_check_fw_reset_state(RESET_STATE_REK);
++	buf[0] = EVENT_MAP_HOST_CMD;
++	buf[1] = NVT_CMD_GESTURE_MODE;
++	CTP_I2C_WRITE(ts->client, I2C_FW_Address, buf, 2);
++	nvt_gesture_check_later();
++out:
++	mutex_unlock(&ts->lock);
++}
++
 +static void nvt_ts_gesture_unlatch(void)
 +{
 +	unsigned long flags;
@@ -96,7 +145,7 @@ index f6edec1..53aeac2 100644
  #ifdef CONFIG_MTK_I2C_EXTENSION
  #if I2C_DMA_SUPPORT
  int32_t i2c_dma_read(struct i2c_client *client, uint16_t addr,
-@@ -1086,6 +1151,109 @@ void nvt_ts_wakeup_gesture_report(uint8_t gesture_id, uint8_t *data)
+@@ -1086,6 +1199,109 @@ void nvt_ts_wakeup_gesture_report(uint8_t gesture_id, uint8_t *data)
  }
  #endif	//WAKEUP_GESTURE
  
@@ -206,7 +255,7 @@ index f6edec1..53aeac2 100644
  #define POINT_DATA_LEN 65
  /*******************************************************
   * Description:
-@@ -1112,6 +1280,7 @@ static int touch_event_handler(void *unused)
+@@ -1112,6 +1328,7 @@ static int touch_event_handler(void *unused)
  
  	int32_t i = 0;
  	int32_t finger_cnt = 0;
@@ -214,7 +263,7 @@ index f6edec1..53aeac2 100644
  
  	sched_setscheduler(current, SCHED_RR, &param);
  	do {
-@@ -1126,6 +1295,14 @@ static int touch_event_handler(void *unused)
+@@ -1126,6 +1343,14 @@ static int touch_event_handler(void *unused)
  
  		ret = CTP_I2C_READ(ts->client, I2C_FW_Address,
  			point_data, POINT_DATA_LEN + 1);
@@ -229,7 +278,7 @@ index f6edec1..53aeac2 100644
  		if (ret < 0) {
  			NVT_ERR("CTP_I2C_READ failed.(%d)\n", ret);
  			goto XFER_ERROR;
-@@ -1146,6 +1323,14 @@ static int touch_event_handler(void *unused)
+@@ -1146,6 +1371,14 @@ static int touch_event_handler(void *unused)
  			input_id = (uint8_t)(point_data[1] >> 3);
  			nvt_ts_wakeup_gesture_report(input_id, point_data);
  #endif
@@ -244,7 +293,7 @@ index f6edec1..53aeac2 100644
  			enable_irq(ts->client->irq);
  			mutex_unlock(&ts->lock);
  			NVT_LOG("return for interrupt after suspend...\n");
-@@ -1267,6 +1452,11 @@ static int touch_event_handler(void *unused)
+@@ -1267,6 +1500,11 @@ static int touch_event_handler(void *unused)
  
  		input_sync(ts->input_dev);
  
@@ -256,7 +305,7 @@ index f6edec1..53aeac2 100644
  XFER_ERROR:
  		enable_irq(ts->client->irq);
  
-@@ -1289,6 +1479,9 @@ static irqreturn_t nvt_ts_irq_handler(int32_t irq, void *dev_id)
+@@ -1289,6 +1527,9 @@ static irqreturn_t nvt_ts_irq_handler(int32_t irq, void *dev_id)
  	tpd_flag = 1;
  	disable_irq_nosync(ts->client->irq);
  
@@ -266,7 +315,7 @@ index f6edec1..53aeac2 100644
  #if WAKEUP_GESTURE
  	if (bTouchIsAwake == 0)
  		wake_lock_timeout(&gestrue_wakelock, msecs_to_jiffies(5000));
-@@ -1578,6 +1771,8 @@ static int32_t nvt_ts_probe(struct i2c_client *client,
+@@ -1578,6 +1819,8 @@ static int32_t nvt_ts_probe(struct i2c_client *client,
  	wake_lock_init(&gestrue_wakelock, WAKE_LOCK_SUSPEND, "poll-wake-lock");
  #endif
  
@@ -275,7 +324,7 @@ index f6edec1..53aeac2 100644
  	sprintf(ts->phys, "input/ts");
  	ts->input_dev->phys = ts->phys;
  	ts->input_dev->id.bustype = BUS_I2C;
-@@ -1796,12 +1991,18 @@ static void nvt_ts_suspend(struct device *dev)
+@@ -1796,12 +2039,20 @@ static void nvt_ts_suspend(struct device *dev)
  	NVT_LOG("Enabled touch wakeup gesture\n");
  
  #else // WAKEUP_GESTURE
@@ -292,12 +341,19 @@ index f6edec1..53aeac2 100644
 +
 +	if (nvt_gesture_mode) {
 +		enable_irq_wake(ts->client->irq);
++		nvt_gesture_checks = NVT_GESTURE_CHECK_TRIES;
++		nvt_gesture_check_later();
 +		NVT_LOG("double tap to wake armed\n");
 +	}
  #endif // WAKEUP_GESTURE
  
  	/* release all touches */
-@@ -1861,6 +2062,14 @@ static void nvt_ts_resume(struct device *dev)
+@@ -1857,10 +2108,19 @@ static void nvt_ts_resume(struct device *dev)
+ 		return;
+ 	}
+ 
++	cancel_delayed_work_sync(&nvt_gesture_check_work);
+ 	mutex_lock(&ts->lock);
  
  	NVT_LOG("start\n");
  
