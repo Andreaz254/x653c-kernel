@@ -8,6 +8,12 @@ get() { # url sha256 file
 	curl -fsSL --retry 5 -o "$3" "$1"; echo "$2  $3" | sha256sum -c
 }
 in_root() { env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root chroot "$@"; }
+# Android kernels only let root and this group use the network
+inet() {
+	in_root "$R" groupadd -g 3003 inet
+	for u in $(cut -d: -f1 "$R/etc/passwd"); do in_root "$R" usermod -aG inet "$u"; done
+	in_root "$R" usermod -g inet _apt
+}
 ALP=3.25.1
 get "https://dl-cdn.alpinelinux.org/alpine/v${ALP%.*}/releases/armv7/alpine-minirootfs-$ALP-armv7.tar.gz" \
 	8613f913a130001b88e2477f6c032da5c170eb7854aff9a5f3e25c6225235469 "$W/alpine.tgz"
@@ -17,32 +23,33 @@ T=$W/tools; mkdir "$T"; tar xzf "$W/alpine.tgz" -C "$T"; cp /etc/resolv.conf "$T
 curl -fsSL --retry 5 -o "$W/font.c" https://raw.githubusercontent.com/torvalds/linux/v4.9/lib/fonts/font_sun12x22.c
 sed -n '/fontdata_sun12x22\[/,/^};/p' "$W/font.c" | sed 's/FONTDATAMAX/11264/' > "$T/tmp/font.h"
 grep -q '^};' "$T/tmp/font.h"
-cp "$H/term.c" "$T/tmp/"
+cp "$H/term.c" "$H/wifi.c" "$T/tmp/"
 in_root "$T" apk add -q --no-cache gcc musl-dev linux-headers libvterm-dev libvterm-static busybox-static
 in_root "$T" gcc -static -O2 -s -Wall -Wextra -Werror -I/tmp -o /tmp/makeli-term /tmp/term.c -lvterm
+in_root "$T" gcc -static -O2 -s -Wall -Wextra -Werror -o /tmp/makeli-wifi /tmp/wifi.c
 
 mkdir "$R"
 case $N in
 alpine)
 	tar xzf "$W/alpine.tgz" -C "$R"; cp /etc/resolv.conf "$R/etc/"
-	in_root "$R" apk add -q --no-cache ncurses-terminfo-base htop nano less file mc usbutils
-	try="htop, mc, nano, lsusb" ;;
+	in_root "$R" apk add -q --no-cache ncurses-terminfo-base htop nano less file mc usbutils wpa_supplicant iw
+	try="wifi, htop, mc, nano, lsusb" ;;
 debian)
 	mmdebstrap --arch=armhf --variant=minbase --keyring=/usr/share/keyrings/debian-archive-keyring.gpg \
-		--include=nano,less,procps,htop,mc,usbutils,python3-minimal \
+		--include=nano,less,procps,htop,mc,usbutils,python3-minimal,wpasupplicant,iw,ca-certificates \
 		--dpkgopt='path-exclude=/usr/share/man/*' --dpkgopt='path-exclude=/usr/share/locale/*' \
 		--dpkgopt='path-exclude=/usr/share/doc/*' --dpkgopt='path-exclude=/usr/share/info/*' \
 		trixie "$R" https://deb.debian.org/debian
 	rm -rf "$R"/var/lib/apt/lists/* "$R"/var/cache/apt/*.bin
-	try="htop, mc, nano, python3, dpkg -l" ;;
+	inet; try="wifi, htop, mc, nano, python3, dpkg -l" ;;
 void)
 	get https://repo-default.voidlinux.org/live/current/void-armv7l-musl-ROOTFS-20250202.tar.xz \
 		fb55f4d3406d61ddd935a42e327dea9800bc80ba78b7095e11b5ca42c20daa4f "$W/void.txz"
 	tar xJf "$W/void.txz" -C "$R"; cp /etc/resolv.conf "$R/etc/"
 	in_root "$R" xbps-install -Syu xbps
-	in_root "$R" xbps-install -y htop nano less
+	in_root "$R" xbps-install -y htop nano less wpa_supplicant iw
 	rm -rf "$R"/var/cache/xbps/* "$R"/usr/share/man/* "$R"/usr/share/doc/* "$R"/usr/share/locale/*
-	try="htop, nano, xbps-query -l" ;;
+	try="wifi, htop, nano, xbps-query -l" ;;
 openwrt)
 	get https://downloads.openwrt.org/releases/25.12.7/targets/armsr/armv7/openwrt-25.12.7-armsr-armv7-rootfs.tar.gz \
 		e934fa5941bf3c2e7c5bf45850e30d22af579b517d3d1c10d751ad227801a0d7 "$W/openwrt.tgz"
@@ -72,16 +79,22 @@ kali)	# with a desktop
 	add xvfb xinit x11-xserver-utils xfce4-session xfce4-panel xfwm4 xfdesktop4 xfce4-settings xfce4-terminal thunar \
 		dbus-x11 onboard librsvg2-common kali-themes fonts-dejavu-core firefox-esr mousepad ristretto procps psmisc \
 		usbutils pciutils kmod e2fsprogs dosfstools nano less htop bash-completion \
+		network-manager network-manager-tui network-manager-applet wpasupplicant iw iproute2 iputils-ping firmware-ath9k-htc \
 		gcc libc6-dev libx11-dev libxtst-dev libxdamage-dev
+	# for USB Wi-Fi sticks with a Ralink chip
+	get "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/rt2870.bin?h=20260110" \
+		251b8918391eac6415d60dca239e415aad0177e885376f2a17782e64fcbbe317 "$W/rt2870.bin"
+	install -Dm644 "$W/rt2870.bin" "$R/usr/lib/firmware/rt2870.bin"
 	cp "$H/desk.c" "$R/tmp/"
 	in_root "$R" gcc -O2 -s -Wall -Wextra -Werror -o /tmp/makeli-desk /tmp/desk.c -lX11 -lXtst -lXdamage
 	# shellcheck disable=SC2086
 	[ -z "${KALI_TOOLS=kali-linux-default}" ] || add $KALI_TOOLS
 	mkdir -p "$R/usr/lib/makeli"; mv "$R/tmp/makeli-desk" "$R/usr/lib/makeli/"; rm "$R/tmp/desk.c" "$R/usr/sbin/policy-rc.d"
+	inet
 	in_root "$R" apt-get clean
 	find "${R:?}/var/lib/apt/lists" -type f -delete
 	umount "$R/proc" "$R/dev/pts" "$R/dev"; trap - EXIT
-	try="nmap, msfconsole, sqlmap" ;;
+	try="wifi, nmap, msfconsole, sqlmap" ;;
 *) echo "unknown system: $N"; exit 1 ;;
 esac
 
@@ -90,10 +103,10 @@ M=$R/usr/lib/makeli
 mkdir -p "$M" "$R/etc/profile.d" "$R/media/card" "$R/root"
 rm -f "$R/etc/inittab" "$R/etc/hostname" "$R/etc/resolv.conf"
 cp -r "$H/root/." "$R/"
-install -m755 "$T/tmp/makeli-term" "$M/makeli-term"; install -m755 "$T/bin/busybox.static" "$M/busybox"; chmod 755 "$M/init"
+install -m755 "$T/tmp/makeli-term" "$T/tmp/makeli-wifi" "$M/"; install -m755 "$T/bin/busybox.static" "$M/busybox"; chmod 755 "$M/init" "$M/udhcpc" "$R"/usr/local/bin/*
 if [ -d "$H/$N" ]; then
 	cp -r "$H/$N/." "$R/"
-	chmod 755 "$M/desk" "$R"/usr/local/bin/*
+	chmod 755 "$M/desk" "$M/net" "$R"/usr/local/bin/*
 	in_root "$R" /usr/lib/arm-linux-gnueabihf/glib-2.0/glib-compile-schemas /usr/share/glib-2.0/schemas
 fi
 echo "$try" > "$M/try"; echo "$N" > "$R/etc/hostname"; : > "$R/etc/resolv.conf"

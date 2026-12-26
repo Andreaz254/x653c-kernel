@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Save a report
+Comment=Write the messages of this session to the drive
+Exec=makeli-report
+Icon=dialog-information
+Terminal=true
+Categories=System;

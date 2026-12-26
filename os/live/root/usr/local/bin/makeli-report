@@ -1,0 +1,23 @@
+#!/usr/lib/makeli/busybox sh
+# Write what happened in this session to makeli-report.txt on the drive the
+# system was started from (or the other one). No passwords are in it.
+B=/usr/lib/makeli/busybox
+end() { echo; echo "$1"; [ -t 0 ] && { printf 'Press Enter to close. '; read -r _; }; exit "${2:-1}"; }
+for d in /media/usb /media/card; do
+	$B grep -q " $d " /proc/mounts || continue
+	$B mount -o remount,rw "$d" || continue
+	{
+		$B date; $B cat /etc/hostname; $B uname -a
+		echo "== interfaces"; $B ip addr; $B ip route; $B cat /etc/resolv.conf
+		for f in /run/makeli/wifi.log /run/makeli/net.log /run/makeli/wpa.log /run/makeli/x.log /run/makeli/session.log; do
+			[ -e $f ] && { echo "== $f"; $B tail -n 300 $f; }
+		done
+		echo "== mounts"; $B cat /proc/mounts
+		echo "== programs"; $B ps
+		echo "== kernel"; $B dmesg
+	} > "$d/makeli-report.txt" 2>&1
+	ok=$?
+	$B sync; $B mount -o remount,ro "$d"
+	[ $ok = 0 ] && end "Saved as makeli-report.txt on the drive." 0
+done
+end "Could not write to the drive."

@@ -8,6 +8,7 @@ D=/run/makeli; mkdir -p $D /run/dbus; mkdir -p -m700 $XDG_RUNTIME_DIR
 printf x >> $D/fails
 cd /root
 [ -e /run/dbus/pid ] || dbus-daemon --system --fork
+[ -n "$MAKELI_TEST" ] || setsid /usr/lib/makeli/net &
 S=$(sed -n 's/^[A-Z]:\([0-9]*x[0-9]*\).*/\1/p' /sys/class/graphics/fb0/modes 2>/dev/null | head -1)
 rm -f /run/makeli/Xvfb_screen0 /tmp/.X0-lock
 Xvfb :0 -screen 0 "${S:-720x1600}x24" -fbdir $D -nolisten tcp -s 0 > $D/x.log 2>&1 &

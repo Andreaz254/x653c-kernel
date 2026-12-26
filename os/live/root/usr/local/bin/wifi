@@ -1,0 +1,52 @@
+#!/bin/sh
+# Connect to a Wi-Fi network. usage: wifi [interface]
+B=/usr/lib/makeli/busybox; R=/run/makeli; $B mkdir -p $R
+if [ -e $R/nm ] && nmcli general > /dev/null 2>&1; then
+	nmcli device wifi rescan 2> /dev/null; exec nmtui connect
+fi
+for c in wpa_supplicant wpa_passphrase iw; do
+	command -v $c > /dev/null || { echo "This system has no $c."; exit 1; }
+done
+i=${1:-wlan0}
+if [ ! -e "/sys/class/net/$i" ]; then
+	echo "Starting Wi-Fi..."
+	/usr/lib/makeli/makeli-wifi > $R/wifi.log 2>&1
+	[ -e "/sys/class/net/$i" ] || { echo "It did not start:"; $B tail -n 8 $R/wifi.log; echo "makeli-report saves the details on the drive."; exit 1; }
+fi
+$B ip link set "$i" up
+echo "Looking for networks..."
+for t in 1 2 3 4 5; do
+	iw dev "$i" scan 2> $R/scan.err | $B sed -n 's/^[[:space:]]*SSID: \(..*\)/\1/p' | $B awk '!s[$0]++' > $R/networks
+	[ ! -s $R/networks ] || break
+	$B sleep 2
+done
+[ -s $R/networks ] || { echo "No networks found."; $B cat $R/scan.err; exit 1; }
+$B awk '{ printf "%3d  %s\n", NR, $0 }' $R/networks
+printf 'Number: '; read -r n
+case $n in ''|*[!0-9]*) exit 1 ;; esac
+ssid=$($B sed -n "${n}p" $R/networks); [ -n "$ssid" ] || exit 1
+printf 'Password (empty for an open network): '
+stty -echo 2> /dev/null || $B stty -echo; IFS= read -r pw; $B stty echo; echo
+umask 077
+{
+	echo "ctrl_interface=/run/wpa_supplicant"
+	if [ -n "$pw" ]; then
+		printf '%s\n' "$pw" | wpa_passphrase "$ssid" | $B grep -v '#psk=' > $R/net.conf
+		$B grep -q 'psk=' $R/net.conf || { echo "A password has 8 to 63 characters."; exit 1; }
+		$B cat $R/net.conf; $B rm $R/net.conf
+	else
+		printf 'network={\n\tssid="%s"\n\tkey_mgmt=NONE\n}\n' "$ssid"
+	fi
+} > $R/wpa.conf || exit 1
+[ -s $R/wpa.conf ] && $B grep -q '^network' $R/wpa.conf || exit 1
+for p in wpa udhcpc; do [ ! -e "$R/$p.pid" ] || kill "$($B cat "$R/$p.pid")" 2> /dev/null; done
+$B sleep 1
+wpa_supplicant -B -i "$i" -D nl80211 -c $R/wpa.conf -P $R/wpa.pid -f $R/wpa.log || exit 1
+echo "Connecting..."
+if $B udhcpc -i "$i" -s /usr/lib/makeli/udhcpc -p $R/udhcpc.pid -t 10 -T 3 -n; then
+	$B ip -4 addr show dev "$i" | $B grep inet
+	$B ntpd -p pool.ntp.org	# certificates need the right time
+	echo "Connected."
+else
+	echo "No answer from the network. Is the password right?"; exit 1
+fi

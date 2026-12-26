@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Wi-Fi
+Comment=Connect to a network
+Exec=wifi
+Icon=network-wireless
+Terminal=true
+Categories=Network;

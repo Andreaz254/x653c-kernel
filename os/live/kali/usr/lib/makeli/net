@@ -1,0 +1,15 @@
+#!/bin/sh
+# Wi-Fi and network of the live desktop, started once by desk.
+B=/usr/lib/makeli/busybox; R=/run/makeli; N=$R/nm
+exec > $R/net.log 2>&1
+mkdir $N || exit 0
+/usr/lib/makeli/makeli-wifi > $R/wifi.log 2>&1
+# There is no udev here, and NetworkManager waits for it when /sys can be
+# written to. So it gets a view of the system with a read-only /sys.
+$B mount -o bind / $N
+for d in proc sys dev run tmp; do $B mount -o bind /$d $N/$d; done
+$B mount -o remount,bind,ro $N/sys
+wpa_supplicant -B -u -f $R/wpa.log
+mkdir -p /run/NetworkManager /var/lib/NetworkManager
+$B ntpd -p pool.ntp.org	# certificates need the right time
+exec chroot $N /usr/sbin/NetworkManager --no-daemon --log-level=INFO
