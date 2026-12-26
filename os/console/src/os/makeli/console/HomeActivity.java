@@ -206,7 +206,7 @@ public class HomeActivity extends Activity {
             View dot = new View(this);
             dot.setBackground(box(Look.accent(n), Look.TEXT, 11));
             dot.setContentDescription(n + " theme");
-            dot.setOnClickListener(v -> { Look.set(this, n); Look.applyToSystem(n); accent = Look.accent(n); paint(); loadApps(); });
+            dot.setOnClickListener(v -> { Look.set(this, n); accent = Look.accent(n); paint(); loadApps(); });
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(22), dp(22));
             p.leftMargin = dp(14);
             top.addView(dot, p);
@@ -328,7 +328,10 @@ public class HomeActivity extends Activity {
         }
         ImageView im = (ImageView) l.getChildAt(0);
         im.setImageBitmap(a.icon);
-        im.setBackground(box(Look.PANEL, Look.alpha(accent, 0x90), 12));
+        boolean plain = Look.normal(this);
+        int pad = dp(plain ? 5 : 9);
+        im.setPadding(pad, pad, pad, pad);
+        im.setBackground(plain ? null : box(Look.PANEL, Look.alpha(accent, 0x90), 12));
         TextView t = (TextView) l.getChildAt(1);
         t.setText(a.label);
         t.setVisibility(label ? View.VISIBLE : View.GONE);
@@ -337,7 +340,7 @@ public class HomeActivity extends Activity {
     }
 
     private void paint() {
-        backdrop.setAccent(accent);
+        backdrop.setAccent(accent, Look.normal(this));
         brand.setTextColor(accent);
         date.setTextColor(accent);
     }
@@ -346,6 +349,7 @@ public class HomeActivity extends Activity {
 
     private void loadApps() {
         final int run = ++loads, color = accent;
+        final boolean plain = Look.normal(this);
         new Thread(() -> {
             PackageManager pm = getPackageManager();
             List<App> l = new ArrayList<>();
@@ -355,7 +359,7 @@ public class HomeActivity extends Activity {
                 a.label = r.loadLabel(pm).toString().replaceAll("\\s+", " ").trim();
                 a.pkg = r.activityInfo.packageName;
                 a.cls = r.activityInfo.name;
-                a.icon = recolor(r.loadIcon(pm), color);
+                a.icon = recolor(r.loadIcon(pm), color, plain);
                 l.add(a);
             }
             Collections.sort(l, (a, b) -> a.label.compareToIgnoreCase(b.label));
@@ -363,12 +367,13 @@ public class HomeActivity extends Activity {
         }).start();
     }
 
-    /** Draw any app's icon in shades of one colour, so all icons match. */
-    private Bitmap recolor(Drawable d, int c) {
+    /** Draw any app's icon in shades of one colour, so all icons match; in the normal theme as it is. */
+    private Bitmap recolor(Drawable d, int c, boolean plain) {
         int s = dp(40);
-        Bitmap plain = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888), out = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
+        Bitmap own = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888), out = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
         d.setBounds(0, 0, s, s);
-        d.draw(new Canvas(plain));
+        d.draw(new Canvas(own));
+        if (plain) return own;
         float r = (c >> 16 & 255) / 255f, g = (c >> 8 & 255) / 255f, b = (c & 255) / 255f, lo = 28;
         float[] m = new float[20];
         float[] k = {r, g, b}, lum = {.33f, .5f, .17f};
@@ -379,8 +384,8 @@ public class HomeActivity extends Activity {
         m[18] = 1;
         Paint p = new Paint(Paint.FILTER_BITMAP_FLAG);
         p.setColorFilter(new ColorMatrixColorFilter(new ColorMatrix(m)));
-        new Canvas(out).drawBitmap(plain, 0, 0, p);
-        plain.recycle();
+        new Canvas(out).drawBitmap(own, 0, 0, p);
+        own.recycle();
         return out;
     }
 

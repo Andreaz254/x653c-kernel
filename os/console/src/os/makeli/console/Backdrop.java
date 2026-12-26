@@ -10,15 +10,16 @@ import android.graphics.RadialGradient;
 import android.graphics.Shader;
 import android.view.View;
 
-/** Background: black, a faint hexagon grid, and red and blue light from the corners. */
+/** Background: black, a faint hexagon grid, and red and blue light from the corners. Plain dusk blue in the normal theme. */
 final class Backdrop extends View {
     private final Paint glow = new Paint(), line = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path grid = new Path();
     private int accent = Look.RED;
+    private boolean plain;
 
     Backdrop(Context c) { super(c); }
 
-    void setAccent(int a) { accent = a; build(getWidth(), getHeight()); invalidate(); }
+    void setAccent(int a, boolean plain) { accent = a; this.plain = plain; build(getWidth(), getHeight()); invalidate(); }
 
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) { build(w, h); }
 
@@ -42,6 +43,11 @@ final class Backdrop extends View {
 
     @Override protected void onDraw(Canvas c) {
         int w = getWidth(), h = getHeight();
+        if (plain) {
+            glow.setShader(new LinearGradient(0, 0, 0, h, 0xff2b3a55, 0xff11151f, Shader.TileMode.CLAMP));
+            c.drawRect(0, 0, w, h, glow);
+            return;
+        }
         c.drawColor(Color.BLACK);
         glow.setShader(new RadialGradient(0, h * .1f, w * 1.1f, Look.alpha(accent, 0x55), 0, Shader.TileMode.CLAMP));
         c.drawRect(0, 0, w, h, glow);

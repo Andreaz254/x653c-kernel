@@ -2,6 +2,29 @@
 <resources>
     <string-array name="scope">
         <item>android</item>
+        <item>com.android.settings</item>
+        <item>com.android.settings.intelligence</item>
+        <item>com.android.contacts</item>
+        <item>com.android.phone</item>
+        <item>com.android.documentsui</item>
+        <item>com.android.stk</item>
         <item>com.android.systemui</item>
+        <item>com.android.incallui</item>
+        <item>com.transsion.calculator</item>
+        <item>com.transsion.deskclock</item>
+        <item>com.transsion.soundrecorder</item>
+        <item>com.transsion.fmradio</item>
+        <item>com.transsion.powercenter</item>
+        <item>com.transsion.phonemanager</item>
+        <item>com.transsion.smartpanel</item>
+        <item>com.transsion.systemupdate</item>
+        <item>com.transsion.applock</item>
+        <item>com.transsion.magicfont</item>
+        <item>com.transsion.faceid</item>
+        <item>com.transsion.camera</item>
+        <item>com.transsion.plat.appupdate</item>
+        <item>com.transsion.keyguardgesture</item>
+        <item>com.transsion.XOSLauncher</item>
+        <item>com.gallery20</item>
     </string-array>
 </resources>

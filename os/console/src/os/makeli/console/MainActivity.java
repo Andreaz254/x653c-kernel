@@ -230,7 +230,7 @@ public class MainActivity extends Activity implements TerminalViewClient, Termin
             case "apps": showApps(arg); break;
             case "open": open(arg, false); break;
             case "float": open(arg, true); break;
-            case "theme": applyTheme(arg); Look.applyToSystem(arg); break;
+            case "theme": applyTheme(arg); Look.set(this, arg); break;
             case "dial": start(new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", arg, null))); break;
             case "settings": start(new Intent(Settings.ACTION_SETTINGS)); break;
             default: break;
@@ -336,6 +336,7 @@ public class MainActivity extends Activity implements TerminalViewClient, Termin
         switch (name) {
             case "green": fg = "#00e676"; break;
             case "blue": fg = "#40a0ff"; break;
+            case "normal": fg = "#c8d0dc"; break;
             default: name = "red"; fg = "#ff3b4e"; break;
         }
         accent = Color.parseColor(fg);

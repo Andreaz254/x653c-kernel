@@ -33,12 +33,17 @@ public class Main implements IXposedHookLoadPackage {
 
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam p) {
-        if (Process.myUid() >= 100000) return;	// not in the second user's processes
+        if (!p.packageName.equals("android") && p.isFirstApplication) {
+            try { Stock.load(p.appInfo); } catch (Throwable t) { XposedBridge.log(t); }
+        }
+        if (Process.myUid() >= 100000) return;	// the rest is not for the second user's processes
         try {
             if (p.packageName.equals("android") && p.processName.equals("android")) {
                 if (Guard.start(new File("/data/system/makeli-users"))) system(p.classLoader);
             } else if (p.packageName.equals("com.android.systemui") && p.processName.equals(p.packageName)) {
                 if (Guard.start(new File("/data/user_de/0/com.android.systemui/makeli-users"))) lockScreen(p.classLoader);
+            } else if (p.packageName.equals("com.transsion.smartpanel")) {
+                Otg.panel(p.classLoader);
             }
         } catch (Throwable t) {
             XposedBridge.log(t);
@@ -86,6 +91,7 @@ public class Main implements IXposedHookLoadPackage {
         splitScreen(cl);
         log("system ready");
         try { Popups.system(cl); } catch (Throwable t) { XposedBridge.log(t); }
+        try { Theme.system(cl); } catch (Throwable t) { XposedBridge.log(t); }
     }
 
     /** Android turns split screen and floating windows off on phones with little memory. */
@@ -112,7 +118,10 @@ public class Main implements IXposedHookLoadPackage {
 
     private static void lockScreen(ClassLoader cl) {
         XposedHelpers.findAndHookMethod(MEDIATOR, cl, "start", new XC_MethodHook() {
-            @Override protected void beforeHookedMethod(MethodHookParam p) { mediator = p.thisObject; }
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                mediator = p.thisObject;
+                Theme.systemUi(context(), new File("/data/user_de/0/com.android.systemui/makeli-users/starts"));
+            }
         });
 
         // Runs off the main thread. Only a wrong pattern gets further than the first lines.

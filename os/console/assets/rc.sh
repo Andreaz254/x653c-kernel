@@ -8,7 +8,7 @@ _x() { _n=$((_n + 1)); printf '\033]0;makeli:%s:%s:%s\007' "$X_TOKEN" "$_n" "$*"
 apps()  { _x "apps $*"; }
 open()  { [ -n "$1" ] && _x "open $*" || echo "usage: open <app name>"; }
 float() { [ -n "$1" ] && _x "float $*" || echo "usage: float <app name>"; }
-theme() { case $1 in red|green|blue) _x "theme $1";; *) echo "usage: theme red|green|blue";; esac; }
+theme() { case $1 in red|green|blue|normal) _x "theme $1";; *) echo "usage: theme red|green|blue|normal";; esac; }
 call()  { _x "dial $*"; }
 list()  { grep -i -- "${*:-.}" "${X_BIN%/*}/home/.apps"; }
 settings() { _x "settings"; }
@@ -37,7 +37,7 @@ help() {
  call <number>  phone
  settings       Android settings
  sysinfo        memory, storage
- theme red|green|blue
+ theme red|green|blue|normal
  keyboard: hold a key for its corner symbol, FN for F1-F12,
    tap SHIFT CTRL ALT FN twice to lock
 
