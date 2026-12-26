@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=This PC
+Exec=thunar /media
+Icon=computer
+Terminal=false

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build a live image for the boot menu. Needs root, curl, squashfs-tools,
 # qemu-user-static with binfmt, and mmdebstrap for Debian.
-# usage: build.sh alpine|debian|void|openwrt|kali <out folder>
+# usage: build.sh alpine|debian|void|openwrt|kali|windows-style <out folder>
 set -euo pipefail
 N=$1; H=$(cd "$(dirname "$0")" && pwd); mkdir -p "$2"; O=$(realpath "$2"); W=$(mktemp -d); R=$W/root
 get() { # url sha256 file
@@ -56,7 +56,7 @@ openwrt)
 	tar xzf "$W/openwrt.tgz" -C "$R"
 	rm -rf "$R"/lib/modules/*	# for its own kernel
 	try="top, vi, ls /etc/config" ;;
-kali)	# with a desktop
+kali|windows-style)	# with a desktop; the second one looks like Windows
 	get https://http.kali.org/kali/pool/main/k/kali-archive-keyring/kali-archive-keyring_2025.3_all.deb \
 		16e36bff31c149afc2c78ac9281fa5dd18e52dbfc7fd41674b29a4b1686d877e "$W/keyring.deb"
 	dpkg-deb -x "$W/keyring.deb" "$W/keyring"
@@ -88,13 +88,30 @@ kali)	# with a desktop
 	cp "$H/desk.c" "$R/tmp/"
 	in_root "$R" gcc -O2 -s -Wall -Wextra -Werror -o /tmp/makeli-desk /tmp/desk.c -lX11 -lXtst -lXdamage
 	# shellcheck disable=SC2086
-	[ -z "${KALI_TOOLS=kali-linux-default}" ] || add $KALI_TOOLS
+	[ $N != kali ] || [ -z "${KALI_TOOLS=kali-linux-default}" ] || add $KALI_TOOLS
+	if [ $N = windows-style ]; then
+		add xfce4-whiskermenu-plugin xfce4-taskmanager galculator xarchiver mpv atril fonts-liberation xdotool \
+			libreoffice-writer libreoffice-calc libreoffice-gtk3
+		# only the look; the package itself would also bring in sound and power services
+		in_root "$R" sh -c 'cd /tmp && apt-get download kali-undercover'
+		dpkg-deb -x "$R"/tmp/kali-undercover_*.deb "$W/look"; rm "$R"/tmp/kali-undercover_*.deb
+		cp -r "$W/look/usr/share/themes" "$W/look/usr/share/icons" "$R/usr/share/"
+		python3 "$H/xpm2x.py" "$R"/usr/share/themes/Windows-10/xfwm4/*.xpm
+		mkdir -p "$R/usr/share/makeli/desktop"
+		# the part with the logo, for a tall screen
+		convert "$W/look/usr/share/kali-undercover/backgrounds/Windows-10.jpg" -crop 972x2160+2249+0 +repage \
+			-resize 720x1600 -quality 92 "$R/usr/share/makeli/wallpaper.jpg"
+		for f in 2:firefox-esr 3:makeli-wifi 5:libreoffice-writer 6:libreoffice-calc 7:galculator 8:xfce4-taskmanager \
+			9:xfce-settings-manager a:xfce4-terminal b:makeli-save c:makeli-report; do
+			ln -s "/usr/share/applications/${f#*:}.desktop" "$R/usr/share/makeli/desktop/${f%:*}-${f#*:}.desktop"
+		done
+	fi
 	mkdir -p "$R/usr/lib/makeli"; mv "$R/tmp/makeli-desk" "$R/usr/lib/makeli/"; rm "$R/tmp/desk.c" "$R/usr/sbin/policy-rc.d"
 	inet
 	in_root "$R" apt-get clean
 	find "${R:?}/var/lib/apt/lists" -type f -delete
 	umount "$R/proc" "$R/dev/pts" "$R/dev"; trap - EXIT
-	try="wifi, nmap, msfconsole, sqlmap" ;;
+	try="wifi, nmap, msfconsole, sqlmap"; [ $N = kali ] || try="wifi, nmtui" ;;
 *) echo "unknown system: $N"; exit 1 ;;
 esac
 
@@ -104,8 +121,9 @@ mkdir -p "$M" "$R/etc/profile.d" "$R/media/card" "$R/root"
 rm -f "$R/etc/inittab" "$R/etc/hostname" "$R/etc/resolv.conf"
 cp -r "$H/root/." "$R/"
 install -m755 "$T/tmp/makeli-term" "$T/tmp/makeli-wifi" "$M/"; install -m755 "$T/bin/busybox.static" "$M/busybox"; chmod 755 "$M/init" "$M/udhcpc" "$R"/usr/local/bin/*
-if [ -d "$H/$N" ]; then
-	cp -r "$H/$N/." "$R/"
+if [ $N = kali ] || [ $N = windows-style ]; then
+	cp -r "$H/kali/." "$R/"; [ $N = kali ] || cp -r "$H/$N/." "$R/"
+	[ $N = kali ] || for f in "$R"/usr/share/makeli/desktop/*; do in_root "$R" test -e "${f#"$R"}"; done
 	chmod 755 "$M/desk" "$M/net" "$R"/usr/local/bin/*
 	in_root "$R" /usr/lib/arm-linux-gnueabihf/glib-2.0/glib-compile-schemas /usr/share/glib-2.0/schemas
 fi
@@ -129,6 +147,13 @@ if [ -e "$M/desk" ]; then
 	(in_root "$R" /usr/bin/env MAKELI_TEST=1 /usr/lib/makeli/desk || true) &
 	sleep "${DESK_WAIT:-240}"
 	convert "xwd:$R/run/makeli/Xvfb_screen0" "$O/$N-desktop.png" || true
+	if [ $N = windows-style ]; then	# do the start button and an icon open something?
+		tap() { # x y seconds picture
+			in_root "$R" /usr/bin/env DISPLAY=:0 xdotool mousemove "$1" "$2" click 1 || true
+			sleep "$3"; convert "xwd:$R/run/makeli/Xvfb_screen0" "$O/$N-$4.png" || true
+		}
+		tap 36 1564 40 start; tap 600 60 10 closed; tap 70 60 60 icon
+	fi
 	(in_root "$R" /usr/bin/env DISPLAY=:0 HOME=/root XDG_RUNTIME_DIR=/run/user/0 onboard > "$O/$N-onboard.log" 2>&1 || true) &
 	sleep 75
 	convert "xwd:$R/run/makeli/Xvfb_screen0" "$O/$N-keyboard.png" || true

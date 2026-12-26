@@ -7,6 +7,9 @@ D=/run/makeli; mkdir -p $D /run/dbus; mkdir -p -m700 $XDG_RUNTIME_DIR
 [ "$(cat $D/fails 2>/dev/null | wc -c)" -lt 3 ] || exec /usr/lib/makeli/makeli-term
 printf x >> $D/fails
 cd /root
+if [ -d /usr/share/makeli/desktop ] && [ ! -e .config/user-dirs.dirs ]; then
+	mkdir -p .config; echo 'XDG_DESKTOP_DIR="/usr/share/makeli/desktop"' > .config/user-dirs.dirs
+fi
 [ -e /run/dbus/pid ] || dbus-daemon --system --fork
 [ -n "$MAKELI_TEST" ] || setsid /usr/lib/makeli/net &
 S=$(sed -n 's/^[A-Z]:\([0-9]*x[0-9]*\).*/\1/p' /sys/class/graphics/fb0/modes 2>/dev/null | head -1)

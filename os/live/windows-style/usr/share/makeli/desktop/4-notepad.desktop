@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Notepad
+Exec=mousepad
+Icon=accessories-text-editor
+Terminal=false

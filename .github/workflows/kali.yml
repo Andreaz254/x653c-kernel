@@ -3,7 +3,7 @@
 name: Kali image
 on:
   push:
-    paths: ['os/live/kali/**', 'os/live/desk.c', 'os/live/wifi.c', 'os/live/build.sh', '.github/workflows/kali.yml']
+    paths: ['os/live/kali/**', 'os/live/windows-style/**', 'os/live/xpm2x.py', 'os/live/desk.c', 'os/live/wifi.c', 'os/live/build.sh', '.github/workflows/kali.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -15,15 +15,16 @@ jobs:
       fail-fast: false
       matrix:
         include: # the small one shows sooner whether the desktop works
-          - { set: desktop, tools: "" }
-          - { set: full, tools: kali-linux-default }
+          - { set: desktop, system: kali, tools: "" }
+          - { set: full, system: kali, tools: kali-linux-default }
+          - { set: windows-style, system: windows-style, tools: "" }
     steps:
       - uses: actions/checkout@v4
       - run: |
           sudo apt-get update -q
           sudo apt-get install -yq qemu-user-static binfmt-support squashfs-tools mmdebstrap imagemagick
           df -h / /mnt; sudo mkdir -p /mnt/tmp out
-      - run: sudo TMPDIR=/mnt/tmp KALI_TOOLS="$TOOLS" bash os/live/build.sh kali out
+      - run: sudo TMPDIR=/mnt/tmp KALI_TOOLS="$TOOLS" bash os/live/build.sh ${{ matrix.system }} out
         env:
           TOOLS: ${{ matrix.tools }}
       - if: matrix.set == 'full'
@@ -35,6 +36,15 @@ jobs:
           gh release view kali-live > /dev/null 2>&1 || gh release create kali-live --prerelease -t "Kali live image" -n "For the MAKELI boot menu"
           gh release upload kali-live --clobber kali.img.part* kali.sha256
           rm kali.img kali.img.part*
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+      - if: matrix.set == 'windows-style'
+        run: |
+          sudo chown -R "$USER" out; cd out
+          sha256sum windows-style.img | tee windows-style.sha256
+          gh release view kali-live > /dev/null 2>&1 || gh release create kali-live --prerelease -t "Kali live image" -n "For the MAKELI boot menu"
+          gh release upload kali-live --clobber windows-style.img windows-style.sha256
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
