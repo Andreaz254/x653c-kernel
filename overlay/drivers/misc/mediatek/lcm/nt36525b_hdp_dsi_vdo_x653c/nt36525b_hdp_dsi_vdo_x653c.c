@@ -306,8 +306,10 @@ static void lcm_init_power(void)
  */
 #ifdef CONFIG_TOUCHSCREEN_NT36xxx
 extern bool nvt_ts_gesture_latch(void);
+extern void nvt_ts_gesture_prepare(void);
 #else
 static inline bool nvt_ts_gesture_latch(void) { return false; }
+static inline void nvt_ts_gesture_prepare(void) { }
 #endif
 
 static bool bias_is_off;
@@ -347,6 +349,8 @@ static void lcm_init(void)
 
 static void lcm_suspend(void)
 {
+	/* the touch firmware ignores it once the panel sleeps */
+	nvt_ts_gesture_prepare();
 	push_table(suspend_setting);
 }
 
