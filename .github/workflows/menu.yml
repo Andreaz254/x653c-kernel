@@ -1,0 +1,17 @@
+# A quick check of the boot menu, without the kernel.
+name: Boot menu
+on:
+  push:
+    paths: ['boot/menu/**', '.github/workflows/menu.yml']
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -q; sudo apt-get install -yq gcc-arm-linux-gnueabihf squashfs-tools
+          mkdir -p k/lib/fonts; curl -fsSL --retry 5 -o k/lib/fonts/font_8x16.c https://raw.githubusercontent.com/torvalds/linux/v4.9/lib/fonts/font_8x16.c
+          bash boot/menu/build.sh k menu
+          sudo bash boot/menu/test.sh menu

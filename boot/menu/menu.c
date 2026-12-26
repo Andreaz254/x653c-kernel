@@ -11,11 +11,14 @@
  * then tells the kernel to run this program again as process 1, which hands
  * over to the image's own init.
  *
- * With a file "name.save" next to "name.img" (made by makeli-save in the live
- * system) there is a second entry, which keeps its changes in that file.
+ * Choosing an image shows the ways to start it. "Copy to memory" reads all of
+ * it first, so that the drive can be taken out. With a file "name.save" next
+ * to "name.img" (made by makeli-save in the live system) it can also keep its
+ * changes in that file.
  *
  * "menu test" draws and reads input but never restarts the phone.
- * "menu try <folder>" uses a folder as the card and mounts its first image.
+ * "menu try <folder> [ram]" uses a folder as the card and mounts its first
+ * image, with "ram" from a copy in memory.
  */
 #include <dirent.h>
 #include <errno.h>
@@ -35,6 +38,7 @@
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/sysinfo.h>
 #include <sys/sysmacros.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -50,13 +54,14 @@
 #define VISIBLE 5	/* rows on the screen */
 #define MAX_ROWS 33
 
-enum { ANDROID, OTHER, RECOVERY, FASTBOOT, POWEROFF, BACK, IMAGE };
+enum { ANDROID, OTHER, RECOVERY, FASTBOOT, POWEROFF, BACK, IMAGE, LIVE, IN_RAM, KEEP, TO_LIST };
 struct row { char name[64], note[40]; uint32_t accent; int id; };
 static struct row rows[MAX_ROWS];
 static char paths[MAX_ROWS][300];	/* of the images */
 static const char *kinds[MAX_ROWS];	/* file system, NULL: cannot start it */
-static int saved[MAX_ROWS];	/* start it with its .save file */
-static int count, sel, top, in_list;
+static int count, sel, top;
+static int in_list;	/* 1: the systems, 2: the ways to start one */
+static struct { char name[64], path[300]; const char *kind; int from, mb; } cur;	/* the chosen image */
 
 #define RED 0xff3b4e
 #define GREEN 0x00e676
@@ -121,7 +126,7 @@ static void draw(int left, const char *status)
 	rect(W / 3, 0, W / 3, 6, GREEN);
 	rect(W / 3 * 2, 0, W - W / 3 * 2, 6, BLUE);
 	text(m, H * 12 / 100, s * 2, RED, "MAKELI");
-	text(m, H * 21 / 100, s - 1 ? s - 1 : 1, DIM, in_list ? "OTHER SYSTEMS" : "BOOT MENU");
+	text(m, H * 21 / 100, s - 1 ? s - 1 : 1, DIM, in_list == 2 ? cur.name : in_list ? "OTHER SYSTEMS" : "BOOT MENU");
 	if (sel < top) top = sel;
 	if (sel >= top + VISIBLE) top = sel - VISIBLE + 1;
 	for (int i = 0; i < VISIBLE && top + i < count; i++) {
@@ -209,6 +214,7 @@ static void restart(int cmd, const char *arg)
 #define OS DIR_ "/os"
 #define RAM DIR_ "/ram"
 #define NEW DIR_ "/new"
+#define MEM DIR_ "/mem"	/* for an image copied to memory */
 #define SOURCES 2
 static struct source {
 	const char *dir, *prefix, *live;	/* mounted at, disk name, place in the started system */
@@ -385,11 +391,11 @@ static void save_name(char *b, size_t n, const char *image)
 static void image_rows(void)
 {
 	char keep[64] = "";
-	int kept = 0;
 	int again = in_list;
 
-	/* the list was refreshed: stay on the same entry */
-	if (again && sel < count) { strcpy(keep, rows[sel].name); kept = saved[sel]; }
+	/* stay on the same entry when the list was refreshed or left */
+	if (again == 2) strcpy(keep, cur.name);
+	else if (again && sel < count) strcpy(keep, rows[sel].name);
 	count = sel = top = 0;
 	in_list = 1;
 	for (int i = 0; i < 2 * SOURCES; i++) {
@@ -402,8 +408,8 @@ static void image_rows(void)
 		snprintf(dir, sizeof(dir), "%s%s", s->dir, i & 1 ? "/MAKELI" : "");
 		d = opendir(dir);
 
-		while (d && (e = readdir(d)) && count < MAX_ROWS - 2) {
-			char *x = strrchr(e->d_name, '.'), note[40], p[310];
+		while (d && (e = readdir(d)) && count < MAX_ROWS - 1) {
+			char *x = strrchr(e->d_name, '.'), note[40];
 			struct stat st;
 			int k = count;
 
@@ -411,22 +417,50 @@ static void image_rows(void)
 			if (snprintf(paths[k], sizeof(paths[k]), "%s/%s", dir, e->d_name) >= (int)sizeof(paths[k])) continue;
 			if (stat(paths[k], &st) || !S_ISREG(st.st_mode)) continue;
 			kinds[k] = kind(paths[k]);
-			snprintf(note, sizeof(note), kinds[k] ? "Try live, %d MB, %s" : "Not made for this phone", (int)(st.st_size >> 20) + 1, i / 2 ? "USB" : "card");
+			snprintf(note, sizeof(note), kinds[k] ? "%d MB, %s" : "Not made for this phone", (int)(st.st_size >> 20) + 1, i / 2 ? "USB drive" : "memory card");
 			*x = 0;
-			saved[k] = 0;
 			add(IMAGE, e->d_name, note, kinds[k] ? GREEN : RED);
-			save_name(p, sizeof(p), paths[k]);
-			if (!kinds[k] || stat(p, &st) || !S_ISREG(st.st_mode)) continue;
-			memcpy(paths[k + 1], paths[k], sizeof(paths[k]));
-			kinds[k + 1] = kinds[k];
-			saved[k + 1] = 1;
-			snprintf(note, sizeof(note), "Keeps changes, %d MB, %s", (int)(st.st_size >> 20), i / 2 ? "USB" : "card");
-			add(IMAGE, e->d_name, note, BLUE);
 		}
 		if (d) closedir(d);
 	}
 	add(BACK, "BACK", !src[0].on && !src[1].on ? "Plug in a card or USB drive" : count ? "" : "No systems found", BLUE);
-	for (int i = 0; again && i < count; i++) if (!strcmp(rows[i].name, keep) && (rows[i].id != IMAGE || saved[i] == kept)) sel = i;
+	for (int i = 0; again && i < count; i++) if (!strcmp(rows[i].name, keep)) sel = i;
+}
+
+/* Memory that a copied image may take: leave the system enough to run. */
+static int room_mb(void)
+{
+	struct sysinfo m;
+
+	if (sysinfo(&m)) return 0;
+	return (int)((uint64_t)m.totalram * m.mem_unit >> 20) - 900;
+}
+
+/* Take image k as the chosen one. */
+static void pick(int k)
+{
+	struct stat st;
+
+	snprintf(cur.name, sizeof(cur.name), "%s", rows[k].name);
+	strcpy(cur.path, paths[k]);
+	cur.kind = kinds[k];
+	cur.mb = stat(cur.path, &st) ? 0 : (int)(st.st_size >> 20) + 1;
+	for (int i = 0; i < SOURCES; i++) if (!strncmp(cur.path, src[i].dir, strlen(src[i].dir))) cur.from = i;
+}
+
+/* The ways to start the chosen image. */
+static void way_rows(void)
+{
+	char p[310];
+	struct stat st;
+
+	count = sel = top = 0;
+	in_list = 2;
+	add(LIVE, "START LIVE", "Leave the drive plugged in", GREEN);
+	add(IN_RAM, "COPY TO MEMORY", cur.mb <= room_mb() ? "Then the drive can be taken out" : "Too big for the memory", cur.mb <= room_mb() ? GREEN : RED);
+	save_name(p, sizeof(p), cur.path);
+	if (!stat(p, &st) && S_ISREG(st.st_mode)) add(KEEP, "KEEP CHANGES", "Go on where you left off", BLUE);
+	add(TO_LIST, "BACK", "", BLUE);
 }
 
 static void undo(void)
@@ -434,6 +468,7 @@ static void undo(void)
 	umount2(NEW, MNT_DETACH);
 	umount2(RAM, MNT_DETACH);
 	umount2(OS, MNT_DETACH);
+	umount2(MEM, MNT_DETACH);
 }
 
 /* 0: has a program for this phone's processor to start with */
@@ -493,34 +528,75 @@ static const char *attach(const char *file, const char *fs, const char *at, int 
 	return err;
 }
 
+/* Copy the chosen image to MEM "/image". Returns an error text or NULL. */
+static const char *to_memory(void)
+{
+	static char buf[1 << 20];
+	const char *err = NULL;
+	char b[48];
+	int in, out = -1, n = 0, mb = 0, shown = -1;
+
+	if (cur.mb > room_mb()) return "Too big for the memory";
+	mkdir(MEM, 0755);
+	snprintf(b, sizeof(b), "size=%dm,mode=700", cur.mb + 2);
+	if (mount("tmpfs", MEM, "tmpfs", 0, b)) { say("memory", errno); return "Cannot use the memory"; }
+	in = open(cur.path, O_RDONLY | O_CLOEXEC);
+	if (in >= 0) out = open(MEM "/image", O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+	if (out < 0) err = "Cannot read the image";
+	while (!err) {
+		int full = 0;
+
+		/* whole blocks, so that mb counts right */
+		while (full < (int)sizeof(buf) && (n = read(in, buf + full, sizeof(buf) - full)) > 0) full += n;
+		if (n < 0) { say("copy", errno); err = "The drive stopped answering"; }
+		else if (full && write(out, buf, full) != full) { say("copy", errno); err = "The memory is full"; }
+		if (err || full < (int)sizeof(buf)) break;
+		mb++;
+		if (fbmem && mb * 100 / cur.mb != shown) {
+			shown = mb * 100 / cur.mb;
+			snprintf(b, sizeof(b), "Copying to memory... %d%%", shown);
+			draw(-1, b);
+		}
+	}
+	/* mb whole blocks and a rest: fewer means the file was cut short */
+	if (!err && mb + 1 < cur.mb) err = "The drive stopped answering";
+	if (in >= 0) close(in);
+	if (out >= 0) close(out);
+	if (err) umount2(MEM, MNT_DETACH);
+	return err;
+}
+
 /* The layer that takes the changes: a .save file or memory. */
-static const char *layer(int k)
+static const char *layer(int way)
 {
 	char p[310];
 
 	mkdir(RAM, 0755);
-	if (!saved[k]) return mount("tmpfs", RAM, "tmpfs", 0, "size=60%,mode=755") ? "Cannot make the live layer" : NULL;
-	for (int i = 0; i < SOURCES; i++)
-		if (!strncmp(paths[k], src[i].dir, strlen(src[i].dir)) &&
-		    mount(NULL, src[i].dir, NULL, MS_REMOUNT | MS_NODEV | MS_NOSUID, NULL)) {
-			say("remount", errno);
-			return "The drive is write-protected";
-		}
-	save_name(p, sizeof(p), paths[k]);
+	if (way != KEEP) {
+		int mb = (room_mb() + 900) * 6 / 10 - (way == IN_RAM ? cur.mb : 0);
+
+		snprintf(p, sizeof(p), "size=%dm,mode=755", mb < 200 ? 200 : mb);
+		return mount("tmpfs", RAM, "tmpfs", 0, p) ? "Cannot make the live layer" : NULL;
+	}
+	if (mount(NULL, src[cur.from].dir, NULL, MS_REMOUNT | MS_NODEV | MS_NOSUID, NULL)) {
+		say("remount", errno);
+		return "The drive is write-protected";
+	}
+	save_name(p, sizeof(p), cur.path);
 	return attach(p, "ext4", RAM, 1) ? "The saved changes are damaged" : NULL;
 }
 
-/* Mount image k and its layer at NEW. Returns an error text or NULL. */
-static const char *prepare(int k)
+/* Mount the chosen image and its layer at NEW. Returns an error text or NULL. */
+static const char *prepare(int way)
 {
-	const char *err;
+	const char *err = way == IN_RAM ? to_memory() : NULL;
 	int n;
 
-	if (!kinds[k]) return "Not made for this phone";
-	mkdir(NEW, 0755);
-	err = attach(paths[k], kinds[k], OS, 0);
 	if (err) return err;
-	err = layer(k);
+	mkdir(NEW, 0755);
+	err = attach(way == IN_RAM ? MEM "/image" : cur.path, cur.kind, OS, 0);
+	if (err) { undo(); return err; }
+	err = layer(way);
 	if (err) { undo(); return err; }
 	mkdir(RAM "/up", 0755);
 	mkdir(RAM "/work", 0755);
@@ -565,7 +641,7 @@ static void hand_over(void)
 /* Returns a message to show when the choice did not leave the menu. */
 static const char *choose(void)
 {
-	static const char *const st[] = { "Starting MAKELI OS...", "Looking for systems...", "Opening recovery...", "Opening fastboot...", "Switching off...", "", "Starting, please wait..." };
+	static const char *const st[] = { "Starting MAKELI OS...", "Looking for systems...", "Opening recovery...", "Opening fastboot...", "Switching off...", "", "", "Starting, please wait...", "Copying to memory...", "Starting, please wait...", "" };
 	int c = rows[sel].id;
 	const char *err;
 
@@ -582,9 +658,21 @@ static const char *choose(void)
 		main_rows();
 		return NULL;
 	case IMAGE:
-		err = prepare(sel);
+		if (!kinds[sel]) return "Not made for this phone";
+		pick(sel);
+		way_rows();
+		return NULL;
+	case TO_LIST:
+		image_rows();
+		return NULL;
+	case LIVE:
+	case IN_RAM:
+	case KEEP:
+		err = prepare(c);
 		if (err) return err;
 		if (test) { undo(); return "Test: it would start now"; }
+		/* nothing uses the drive any more: let go of it */
+		if (c == IN_RAM) source_off(&src[cur.from]);
 		finish(OTHER_OS);
 	}
 	if (test || c == ANDROID) finish(0);
@@ -641,8 +729,11 @@ int main(int argc, char **argv)
 		for (int i = 0; i < count; i++) printf("%s | %s\n", rows[i].name, rows[i].note);
 		for (int i = 0; i < count; i++)
 			if (rows[i].id == IMAGE && kinds[i]) {
-				msg = prepare(i);
-				printf("%s: %s\n", rows[i].name, msg ? msg : "ready");
+				pick(i);
+				way_rows();
+				for (int k = 0; k < count; k++) printf("  %s | %s\n", rows[k].name, rows[k].note);
+				msg = prepare(argc > 3 ? IN_RAM : LIVE);
+				printf("%s: %s\n", cur.name, msg ? msg : "ready");
 				fflush(stdout);
 				finish(msg ? 1 : OTHER_OS);
 			}
@@ -691,7 +782,7 @@ int main(int argc, char **argv)
 		}
 		if (in_list && !test && now() != looked) {
 			looked = now();
-			if (look_all()) {
+			if (look_all() && (in_list == 1 || !src[cur.from].on)) {
 				image_rows();
 				dirty = 1;
 				end = now() + WAIT_IDLE;
