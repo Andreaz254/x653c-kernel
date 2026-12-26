@@ -2,7 +2,7 @@
 Type=Application
 Name=Save a report
 Comment=Write the messages of this session to the drive
-Exec=xfce4-terminal --title=Report -x makeli-report
+Exec=xfce4-terminal --title=Report --maximize -x makeli-report
 Icon=dialog-information
 Terminal=false
 Categories=System;

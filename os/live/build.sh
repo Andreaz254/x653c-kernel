@@ -125,6 +125,9 @@ if [ $N = kali ] || [ $N = windows-style ]; then
 	cp -r "$H/kali/." "$R/"; [ $N = kali ] || cp -r "$H/$N/." "$R/"
 	[ $N = kali ] || for f in "$R"/usr/share/makeli/desktop/*; do in_root "$R" test -e "${f#"$R"}"; done
 	chmod 755 "$M/desk" "$M/net" "$R"/usr/local/bin/*
+	# a terminal window that fits the screen
+	f=$R/etc/xdg/xfce4/terminal/terminalrc; sed -i '/^MiscDefaultGeometry=/d' "$f"
+	grep -q '^\[Configuration\]' "$f"; sed -i 's/^\[Configuration\].*/&\nMiscDefaultGeometry=54x36/' "$f"
 	in_root "$R" /usr/lib/arm-linux-gnueabihf/glib-2.0/glib-compile-schemas /usr/share/glib-2.0/schemas
 fi
 echo "$try" > "$M/try"; echo "$N" > "$R/etc/hostname"; : > "$R/etc/resolv.conf"
