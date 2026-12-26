@@ -5,7 +5,7 @@ set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd); O=$(realpath "$1"); T=$(mktemp -d)
 gcc -O1 -g -fsanitize=address,undefined -Wall -Wextra -I "$O" -o "$T/menu" "$H/menu.c"
 mkdir -p "$T/root/sbin" "$T/card/MAKELI"
-printf '#!/bin/sh\n' > "$T/root/sbin/init"; chmod 755 "$T/root/sbin/init"
+printf '#!/bin/sh\n# a pretend first program\n' > "$T/root/sbin/init"; chmod 755 "$T/root/sbin/init"
 head -c 7300000 /dev/urandom > "$T/root/data"	# more than a few 1 MB blocks, not a round number
 sum=$(sha256sum < "$T/root/data")
 mksquashfs "$T/root" "$T/card/MAKELI/tiny.img" -comp xz -no-progress -quiet
