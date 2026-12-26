@@ -17,12 +17,11 @@ import android.widget.Toast;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
-import java.util.Arrays;
 import java.util.Map;
 
 /** "OTG" among the tools of the side panel. The MAKELI app, which has root, does the switching. */
 final class Otg {
-    private static final String NAME = "otg", KEY = "makeli_otg", TOOLS = "com.transsion.smartpanel.model.i",
+    private static final String NAME = "otg", KEY = "makeli_otg", PICKED = "makeli_otg_picked", TOOLS = "com.transsion.smartpanel.model.i",
             COMMAND = "com.transsion.smartpanel.commands.BackgroundCallCommand";
     private static Object command;
 
@@ -45,10 +44,12 @@ final class Otg {
                 Context c = (Context) XposedHelpers.getObjectField(p.thisObject, "a");
                 command = XposedHelpers.newInstance(commandClass, c);
                 String[] names = (String[]) XposedHelpers.getObjectField(p.thisObject, "b");
-                String[] more = Arrays.copyOf(names, names.length + 1);
-                more[names.length] = NAME;
+                String[] more = new String[names.length + 1];
+                more[0] = NAME;     // the panel shows a limited number, from the front
+                System.arraycopy(names, 0, more, 1, names.length);
                 ((Map<String, Object>) XposedHelpers.getObjectField(p.thisObject, "e")).put(NAME, command);
                 XposedHelpers.setObjectField(p.thisObject, "b", more);
+                pick(c, XposedHelpers.getObjectField(p.thisObject, "c"), cl);
             }
         });
         // name and the two pictures
@@ -67,6 +68,20 @@ final class Otg {
             @Override protected void beforeHookedMethod(MethodHookParam p) { if (NAME.equals(p.args[0])) p.setResult("OTG"); }
         });
         Main.log("side panel ready");
+    }
+
+    /** Once the panel has been edited it shows only picked tools: pick ours, one time, so that it can still be removed. */
+    private static void pick(Context c, Object picked, ClassLoader cl) {
+        try {
+            if (Settings.Global.getInt(c.getContentResolver(), PICKED, 0) == 1 || !(Boolean) XposedHelpers.callMethod(picked, "a")) return;
+            Class<?> item = XposedHelpers.findClass("com.transsion.smartpanel.a.b", cl);
+            Object otg = item.getConstructor(String.class, String.class, String.class, Drawable.class, int.class, boolean.class)
+                    .newInstance(NAME, null, "OTG", null, 0, true);
+            picked.getClass().getMethod("a", item).invoke(picked, otg);
+            Settings.Global.putInt(c.getContentResolver(), PICKED, 1);
+        } catch (Throwable t) {
+            XposedBridge.log(t);
+        }
     }
 
     private static Context context(Object o) { return (Context) XposedHelpers.getObjectField(o, "a"); }
