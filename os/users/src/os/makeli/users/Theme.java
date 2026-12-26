@@ -46,6 +46,14 @@ final class Theme {
                         }
                     }
                 };
+                // The overlay service refuses calls from inside its own process; let this thread's through.
+                // The broadcast's permission has already checked who asks.
+                XposedHelpers.findAndHookMethod("com.android.server.om.OverlayManagerService$1", cl, "enforceChangeOverlayPackagesPermission",
+                        String.class, new XC_MethodHook() {
+                    @Override protected void beforeHookedMethod(MethodHookParam q) {
+                        if (Thread.currentThread() == t) q.setResult(null);
+                    }
+                });
                 Object all = XposedHelpers.getStaticObjectField(UserHandle.class, "ALL");
                 XposedHelpers.callMethod(c, "registerReceiverAsUser", rx, all, new IntentFilter(SET), PERMISSION, new Handler(t.getLooper()));
                 Main.log("themes ready");
