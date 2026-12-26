@@ -80,7 +80,7 @@ kali|windows-style)	# with a desktop; the second one looks like Windows
 		dbus-x11 onboard librsvg2-common kali-themes fonts-dejavu-core firefox-esr mousepad ristretto procps psmisc \
 		usbutils pciutils kmod e2fsprogs dosfstools nano less htop bash-completion \
 		network-manager network-manager-tui network-manager-applet wpasupplicant iw iproute2 iputils-ping firmware-ath9k-htc \
-		gcc libc6-dev libx11-dev libxtst-dev libxdamage-dev
+		gcc libc6-dev libx11-dev libxtst-dev libxdamage-dev libx11-6 libxtst6 libxdamage1
 	# for USB Wi-Fi sticks with a Ralink chip
 	get "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/rt2870.bin?h=20260110" \
 		251b8918391eac6415d60dca239e415aad0177e885376f2a17782e64fcbbe317 "$W/rt2870.bin"
@@ -106,6 +106,9 @@ kali|windows-style)	# with a desktop; the second one looks like Windows
 			ln -s "/usr/share/applications/${f#*:}.desktop" "$R/usr/share/makeli/desktop/${f%:*}-${f#*:}.desktop"
 		done
 	fi
+	# small enough to be installed on the phone
+	[ $N = kali ] || in_root "$R" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get purge -yq --autoremove gcc libc6-dev libx11-dev libxtst-dev libxdamage-dev
+	for p in libxtst6 libxdamage1; do in_root "$R" dpkg -s $p > /dev/null; done	# makeli-desk needs them
 	mkdir -p "$R/usr/lib/makeli"; mv "$R/tmp/makeli-desk" "$R/usr/lib/makeli/"; rm "$R/tmp/desk.c" "$R/usr/sbin/policy-rc.d"
 	inet
 	in_root "$R" apt-get clean

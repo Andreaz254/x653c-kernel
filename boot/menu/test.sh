@@ -48,8 +48,14 @@ menu remove "$T/phone"; check
 [ ! -e "$T/phone/MAKELI/tiny.img" ]
 # stopped in the middle: nothing half-made is listed and nothing else changes
 head -c 30000000 /dev/urandom > "$T/root/data"; mksquashfs "$T/root" "$T/card/MAKELI/tiny.img" -comp xz -no-progress -quiet -noappend
-menu install "$T/phone" & sleep 0.15; pkill -9 -f "$T/menu try" || echo "it was faster"; wait $! || true
+menu install "$T/phone" > "$T/log" 2>&1 &
+until [ -s "$T/phone/MAKELI/tiny.img.new" ]; do kill -0 $!; done
+pkill -9 -f "$T/menu try"; wait $! || true
 sleep 1; mount -o remount,ro "$T/phone"; ls -l "$T/phone/MAKELI"; check
+[ -e "$T/phone/MAKELI/tiny.img.new" ]; [ ! -e "$T/phone/MAKELI/tiny.img" ]
+menu install "$T/phone"; check	# the next try cleans up
+cmp "$T/card/MAKELI/tiny.img" "$T/phone/MAKELI/tiny.img"; [ ! -e "$T/phone/MAKELI/tiny.img.new" ]
+echo "OK: interrupted"
 # too big for the space that is left
 rm -f "$T/card/MAKELI/tiny.img"; head -c 90000000 /dev/urandom > "$T/root/data"; mksquashfs "$T/root" "$T/card/MAKELI/big.img" -comp xz -no-progress -quiet
 if menu install "$T/phone"; then echo "installed without space"; exit 1; fi
