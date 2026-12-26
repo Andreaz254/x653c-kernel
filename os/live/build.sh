@@ -154,6 +154,10 @@ if [ -e "$M/desk" ]; then
 		}
 		tap 36 1564 40 start; tap 600 60 10 closed; tap 70 60 60 icon
 	fi
+	# a menu entry that needs a terminal
+	(in_root "$R" /usr/bin/env DISPLAY=:0 HOME=/root XDG_RUNTIME_DIR=/run/user/0 exo-open --launch TerminalEmulator htop > "$O/$N-term.log" 2>&1 || true) &
+	sleep 45
+	convert "xwd:$R/run/makeli/Xvfb_screen0" "$O/$N-term.png" || true
 	(in_root "$R" /usr/bin/env DISPLAY=:0 HOME=/root XDG_RUNTIME_DIR=/run/user/0 onboard > "$O/$N-onboard.log" 2>&1 || true) &
 	sleep 75
 	convert "xwd:$R/run/makeli/Xvfb_screen0" "$O/$N-keyboard.png" || true

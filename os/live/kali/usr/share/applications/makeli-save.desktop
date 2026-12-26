@@ -2,7 +2,7 @@
 Type=Application
 Name=Keep changes
 Comment=Make room on the drive for changes to this system
-Exec=makeli-save
+Exec=xfce4-terminal --title=Changes -x makeli-save
 Icon=document-save
-Terminal=true
+Terminal=false
 Categories=System;

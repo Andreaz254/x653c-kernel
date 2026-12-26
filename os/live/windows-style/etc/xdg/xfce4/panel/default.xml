@@ -15,7 +15,7 @@
   </property>
   <property name="plugins" type="empty">
     <property name="plugin-1" type="string" value="whiskermenu">
-      <property name="button-icon" type="string" value="start-here"/>
+      <property name="button-icon" type="string" value="/usr/share/makeli/start.svg"/>
       <property name="show-button-title" type="bool" value="false"/>
       <property name="menu-width" type="int" value="700"/>
       <property name="menu-height" type="int" value="1150"/>
@@ -42,7 +42,7 @@
       <property name="show-command-suspend" type="bool" value="false"/>
       <property name="show-command-menueditor" type="bool" value="false"/>
       <property name="show-command-profile" type="bool" value="false"/>
-      <property name="favorites" type="array"><value type="string" value="firefox-esr.desktop"/><value type="string" value="thunar.desktop"/><value type="string" value="org.xfce.mousepad.desktop"/><value type="string" value="libreoffice-writer.desktop"/><value type="string" value="libreoffice-calc.desktop"/><value type="string" value="galculator.desktop"/><value type="string" value="makeli-wifi.desktop"/><value type="string" value="xfce-settings-manager.desktop"/><value type="string" value="xfce4-taskmanager.desktop"/><value type="string" value="xfce4-terminal.desktop"/><value type="string" value="makeli-keyboard.desktop"/></property>
+      <property name="favorites" type="array"><value type="string" value="firefox-esr.desktop"/><value type="string" value="thunar.desktop"/><value type="string" value="org.xfce.mousepad.desktop"/><value type="string" value="libreoffice-writer.desktop"/><value type="string" value="libreoffice-calc.desktop"/><value type="string" value="galculator.desktop"/><value type="string" value="makeli-wifi.desktop"/><value type="string" value="xfce-settings-manager.desktop"/><value type="string" value="xfce4-taskmanager.desktop"/><value type="string" value="xfce4-terminal.desktop"/><value type="string" value="makeli-keyboard.desktop"/><value type="string" value="makeli-reboot.desktop"/><value type="string" value="makeli-poweroff.desktop"/></property>
     </property>
     <property name="plugin-2" type="string" value="launcher">
       <property name="items" type="array"><value type="string" value="thunar.desktop"/></property>

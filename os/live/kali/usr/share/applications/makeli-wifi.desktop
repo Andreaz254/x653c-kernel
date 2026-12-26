@@ -2,7 +2,7 @@
 Type=Application
 Name=Wi-Fi
 Comment=Connect to a network
-Exec=wifi
+Exec=xfce4-terminal --title=Wi-Fi -x wifi
 Icon=network-wireless
-Terminal=true
+Terminal=false
 Categories=Network;
