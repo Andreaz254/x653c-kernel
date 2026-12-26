@@ -33,7 +33,7 @@ before=$(cd "$T/phone"; find system -type f -exec sha256sum {} + | sort | sha256
 export before
 same() { [ "$(cd "$T/phone"; find system -type f -exec sha256sum {} + | sort | sha256sum)" = "$before" ]; }
 check() { # the file system must be in order each time
-	umount "$T/phone"; e2fsck -fn "$T/system.img"; mount -o loop,ro "$T/system.img" "$T/phone"; same
+	umount "$T/phone"; e2fsck -fn "$T/system.img"; mount -o loop "$T/system.img" "$T/phone"; mount -o remount,ro "$T/phone"; same
 }
 menu() { unshare -m --propagation private "$T/menu" try "$T/card" "$@"; }
 mount -o remount,ro "$T/phone"
