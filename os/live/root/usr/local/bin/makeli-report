@@ -1,8 +1,9 @@
 #!/usr/lib/makeli/busybox sh
-# Write what happened in this session to makeli-report.txt on the drive the
-# system was started from (or the other one). No passwords are in it.
+# Write what happened in this session to makeli-report.txt on the memory card
+# and on the USB drive. No passwords are in it.
 B=/usr/lib/makeli/busybox
 end() { echo; echo "$1"; [ -t 0 ] && { printf 'Press Enter to close. '; read -r _; }; exit "${2:-1}"; }
+saved=
 for d in /media/usb /media/card; do
 	$B grep -q " $d " /proc/mounts || continue
 	$B mount -o remount,rw "$d" || continue
@@ -18,6 +19,7 @@ for d in /media/usb /media/card; do
 	} > "$d/makeli-report.txt" 2>&1
 	ok=$?
 	$B sync; $B mount -o remount,ro "$d"
-	[ $ok = 0 ] && end "Saved as makeli-report.txt on the drive." 0
+	[ $ok = 0 ] && saved="$saved $d"
 done
+[ -z "$saved" ] || end "Saved as makeli-report.txt on:$saved" 0
 end "Could not write to the drive."
