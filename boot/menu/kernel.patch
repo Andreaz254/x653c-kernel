@@ -66,7 +66,7 @@
 +		return false;
 +	if (IS_ERR(kthread_run(boot_menu_thread, NULL, "boot_menu")))
 +		return false;
-+	if (!wait_for_completion_timeout(&boot_menu_done, 660 * HZ)) {
++	if (!wait_for_completion_timeout(&boot_menu_done, 1860 * HZ)) {
 +		pr_err("boot menu: no answer, starting Android\n");
 +		return false;
 +	}

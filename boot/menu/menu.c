@@ -16,9 +16,15 @@
  * to "name.img" (made by makeli-save in the live system) it can also keep its
  * changes in that file.
  *
+ * "Install" copies an image into the free space of the system partition (folder
+ * /MAKELI there; it is not encrypted, has no verity and Android never writes to
+ * it). Installed systems are listed in the first menu and can be removed again.
+ *
  * "menu test" draws and reads input but never restarts the phone.
  * "menu try <folder> [ram]" uses a folder as the card and mounts its first
- * image, with "ram" from a copy in memory.
+ * image, with "ram" from a copy in memory. "menu try <folder>
+ * install|remove|phone <folder>" uses a second folder as the phone's own storage
+ * and installs the image there, removes it or starts it from there.
  */
 #include <dirent.h>
 #include <errno.h>
@@ -37,6 +43,7 @@
 #include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/syscall.h>
 #include <sys/sysinfo.h>
 #include <sys/sysmacros.h>
@@ -49,18 +56,21 @@
 #define WAIT_FIRST 5	/* seconds before Android starts by itself */
 #define WAIT_IDLE 60	/* the same after a key was pressed */
 #define HARD_LIMIT 600	/* never keep the phone from starting */
+#define INSTALL_LIMIT 900	/* the same while installing */
+#define LAST_LIMIT 1800	/* the kernel stops waiting a little later (kernel.patch) */
+#define SPARE_MB 30	/* leave this free on the system partition */
 
 #define OTHER_OS 42	/* exit code, see kernel.patch */
 #define VISIBLE 5	/* rows on the screen */
 #define MAX_ROWS 33
 
-enum { ANDROID, OTHER, RECOVERY, FASTBOOT, POWEROFF, BACK, IMAGE, LIVE, IN_RAM, KEEP, TO_LIST };
+enum { ANDROID, OTHER, RECOVERY, FASTBOOT, POWEROFF, BACK, IMAGE, LIVE, IN_RAM, KEEP, TO_LIST, INSTALL, REMOVE, DO_INSTALL, DO_REMOVE, TO_WAYS };
 struct row { char name[64], note[40]; uint32_t accent; int id; };
 static struct row rows[MAX_ROWS];
 static char paths[MAX_ROWS][300];	/* of the images */
 static const char *kinds[MAX_ROWS];	/* file system, NULL: cannot start it */
 static int count, sel, top;
-static int in_list;	/* 1: the systems, 2: the ways to start one */
+static int in_list;	/* 1: the systems, 2: the ways to start one, 3: are you sure? */
 static struct { char name[64], path[300]; const char *kind; int from, mb; } cur;	/* the chosen image */
 
 #define RED 0xff3b4e
@@ -126,7 +136,7 @@ static void draw(int left, const char *status)
 	rect(W / 3, 0, W / 3, 6, GREEN);
 	rect(W / 3 * 2, 0, W - W / 3 * 2, 6, BLUE);
 	text(m, H * 12 / 100, s * 2, RED, "MAKELI");
-	text(m, H * 21 / 100, s - 1 ? s - 1 : 1, DIM, in_list == 2 ? cur.name : in_list ? "OTHER SYSTEMS" : "BOOT MENU");
+	text(m, H * 21 / 100, s - 1 ? s - 1 : 1, DIM, in_list >= 2 ? cur.name : in_list ? "OTHER SYSTEMS" : "BOOT MENU");
 	if (sel < top) top = sel;
 	if (sel >= top + VISIBLE) top = sel - VISIBLE + 1;
 	for (int i = 0; i < VISIBLE && top + i < count; i++) {
@@ -210,20 +220,45 @@ static void restart(int cmd, const char *arg)
 	say("restart failed", errno);
 }
 
+static void too_long(int s);
+static int now_ms(void)
+{
+	struct timespec t;
+
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (int)(t.tv_sec % 1000000) * 1000 + t.tv_nsec / 1000000;
+}
+static int now(void) { return now_ms() / 1000; }
+
+/* Start Android in this many seconds at the latest. No: that is too long. */
+static int more_time(int s)
+{
+	static int began = -1;
+	int left;
+
+	if (began < 0) began = now();
+	left = LAST_LIMIT - (now() - began);
+	signal(SIGALRM, too_long);
+	alarm(left < 1 ? 1 : left < s ? left : s);
+	return left >= s;
+}
+
 /* ---- systems on the memory card or a USB drive ---- */
 #define OS DIR_ "/os"
 #define RAM DIR_ "/ram"
 #define NEW DIR_ "/new"
 #define MEM DIR_ "/mem"	/* for an image copied to memory */
 #define SOURCES 2
+#define PHONE SOURCES	/* installed systems, not looked for like the others */
 static struct source {
 	const char *dir, *prefix, *live;	/* mounted at, disk name, place in the started system */
 	int on;
 	char dev[32];		/* mounted partition */
 	unsigned int seen;	/* which partitions there were at the last try */
-} src[SOURCES] = {
+} src[SOURCES + 1] = {
 	{ .dir = DIR_ "/card", .prefix = "mmcblk1", .live = "/media/card" },	/* mmcblk0 is the phone's own storage */
 	{ .dir = DIR_ "/usb", .prefix = "sd", .live = "/media/usb" },
+	{ .dir = DIR_ "/phone" },
 };
 #define CARD src[0].dir
 
@@ -264,6 +299,7 @@ static void sources_off(void)
 static void finish(int code)
 {
 	if (code != OTHER_OS) sources_off();
+	source_off(&src[PHONE]);	/* a started image stays open */
 	umount2(DIR_ "/sys", MNT_DETACH);
 	_exit(code);
 }
@@ -289,6 +325,39 @@ static int mount_part(struct source *s, const char *name)
 			return s->on = 1;
 		}
 	return 0;
+}
+
+/* Mount the system partition, only to read. */
+static void phone_on(void)
+{
+	char p[300], b[512];
+	struct source *s = &src[PHONE];
+	struct dirent *e;
+	DIR *d;
+
+	if (s->on || test) return;
+	d = opendir(DIR_ "/sys/class/block");
+	mkdir(s->dir, 0755);
+	while (d && (e = readdir(d))) {
+		unsigned int ma, mi;
+		int fd, n;
+		char *m;
+
+		if (strncmp(e->d_name, "mmcblk0p", 8)) continue;
+		snprintf(p, sizeof(p), DIR_ "/sys/class/block/%s/uevent", e->d_name);
+		fd = open(p, O_RDONLY);
+		if (fd < 0) continue;
+		n = read(fd, b, sizeof(b) - 1);
+		close(fd);
+		b[n > 0 ? n : 0] = 0;
+		if (!strstr(b, "\nPARTNAME=system\n") || sscanf(b, "MAJOR=%u", &ma) != 1 || !(m = strstr(b, "\nMINOR=")) || sscanf(m, "\nMINOR=%u", &mi) != 1) continue;
+		unlink(DIR_ "/phonedev");
+		if (!mknod(DIR_ "/phonedev", S_IFBLK | 0600, makedev(ma, mi)) &&
+		    !mount(DIR_ "/phonedev", s->dir, "ext4", MS_RDONLY | MS_NODEV | MS_NOSUID, NULL)) s->on = 1;
+		else say("system partition", errno);
+		break;
+	}
+	if (d) closedir(d);
 }
 
 /* Mount what is there now. Returns whether anything changed. */
@@ -372,20 +441,44 @@ static struct row *add(int id, const char *name, const char *note, uint32_t acce
 	return w;
 }
 
-static void main_rows(void)
-{
-	count = sel = top = in_list = 0;
-	add(ANDROID, "MAKELI OS", "Start Android", GREEN);
-	add(OTHER, "OTHER SYSTEMS", "Memory card or USB drive", BLUE);
-	add(RECOVERY, "RECOVERY", "TWRP", BLUE);
-	add(FASTBOOT, "FASTBOOT", "Connect to a PC", BLUE);
-	add(POWEROFF, "POWER OFF", "", RED);
-}
-
 /* dir/name.img -> dir/name.save */
 static void save_name(char *b, size_t n, const char *image)
 {
 	snprintf(b, n, "%.*s.save", (int)(strrchr(image, '.') - image), image);
+}
+
+/* List the images in a folder. */
+static void add_images(const char *dir, const char *where)
+{
+	DIR *d = opendir(dir);
+	struct dirent *e;
+
+	while (d && (e = readdir(d)) && count < MAX_ROWS - 5) {
+		char *x = strrchr(e->d_name, '.'), note[40];
+		struct stat st;
+		int k = count;
+
+		if (!x || x == e->d_name || (strcasecmp(x, ".img") && strcasecmp(x, ".squashfs") && strcasecmp(x, ".iso"))) continue;
+		if (snprintf(paths[k], sizeof(paths[k]), "%s/%s", dir, e->d_name) >= (int)sizeof(paths[k])) continue;
+		if (stat(paths[k], &st) || !S_ISREG(st.st_mode)) continue;
+		kinds[k] = kind(paths[k]);
+		snprintf(note, sizeof(note), kinds[k] ? "%d MB, %s" : "Not made for this phone", (int)(st.st_size >> 20) + 1, where);
+		*x = 0;
+		add(IMAGE, e->d_name, note, kinds[k] ? GREEN : RED);
+	}
+	if (d) closedir(d);
+}
+
+static void main_rows(void)
+{
+	count = sel = top = in_list = 0;
+	add(ANDROID, "MAKELI OS", "Start Android", GREEN);
+	phone_on();
+	if (src[PHONE].on) add_images(DIR_ "/phone/MAKELI", "installed");
+	add(OTHER, "OTHER SYSTEMS", "Memory card or USB drive", BLUE);
+	add(RECOVERY, "RECOVERY", "TWRP", BLUE);
+	add(FASTBOOT, "FASTBOOT", "Connect to a PC", BLUE);
+	add(POWEROFF, "POWER OFF", "", RED);
 }
 
 static void image_rows(void)
@@ -394,34 +487,18 @@ static void image_rows(void)
 	int again = in_list;
 
 	/* stay on the same entry when the list was refreshed or left */
-	if (again == 2) strcpy(keep, cur.name);
+	if (again >= 2) strcpy(keep, cur.name);
 	else if (again && sel < count) strcpy(keep, rows[sel].name);
 	count = sel = top = 0;
 	in_list = 1;
-	for (int i = 0; i < 2 * SOURCES; i++) {
-		struct source *s = &src[i / 2];
+	for (int i = 0; i < SOURCES; i++) {
+		const char *where = i ? "USB drive" : "memory card";
 		char dir[64];
-		DIR *d;
-		struct dirent *e;
 
-		if (!s->on) continue;
-		snprintf(dir, sizeof(dir), "%s%s", s->dir, i & 1 ? "/MAKELI" : "");
-		d = opendir(dir);
-
-		while (d && (e = readdir(d)) && count < MAX_ROWS - 1) {
-			char *x = strrchr(e->d_name, '.'), note[40];
-			struct stat st;
-			int k = count;
-
-			if (!x || x == e->d_name || (strcasecmp(x, ".img") && strcasecmp(x, ".squashfs") && strcasecmp(x, ".iso"))) continue;
-			if (snprintf(paths[k], sizeof(paths[k]), "%s/%s", dir, e->d_name) >= (int)sizeof(paths[k])) continue;
-			if (stat(paths[k], &st) || !S_ISREG(st.st_mode)) continue;
-			kinds[k] = kind(paths[k]);
-			snprintf(note, sizeof(note), kinds[k] ? "%d MB, %s" : "Not made for this phone", (int)(st.st_size >> 20) + 1, i / 2 ? "USB drive" : "memory card");
-			*x = 0;
-			add(IMAGE, e->d_name, note, kinds[k] ? GREEN : RED);
-		}
-		if (d) closedir(d);
+		if (!src[i].on) continue;
+		add_images(src[i].dir, where);
+		snprintf(dir, sizeof(dir), "%s/MAKELI", src[i].dir);
+		add_images(dir, where);
 	}
 	add(BACK, "BACK", !src[0].on && !src[1].on ? "Plug in a card or USB drive" : count ? "" : "No systems found", BLUE);
 	for (int i = 0; again && i < count; i++) if (!strcmp(rows[i].name, keep)) sel = i;
@@ -445,7 +522,16 @@ static void pick(int k)
 	strcpy(cur.path, paths[k]);
 	cur.kind = kinds[k];
 	cur.mb = stat(cur.path, &st) ? 0 : (int)(st.st_size >> 20) + 1;
-	for (int i = 0; i < SOURCES; i++) if (!strncmp(cur.path, src[i].dir, strlen(src[i].dir))) cur.from = i;
+	for (int i = 0; i <= PHONE; i++) if (!strncmp(cur.path, src[i].dir, strlen(src[i].dir))) cur.from = i;
+}
+
+/* Free space for one more installed system. */
+static int phone_mb(void)
+{
+	struct statvfs v;
+
+	if (!src[PHONE].on || statvfs(src[PHONE].dir, &v)) return 0;
+	return (int)((uint64_t)v.f_bavail * v.f_frsize >> 20) - SPARE_MB;
 }
 
 /* The ways to start the chosen image. */
@@ -456,11 +542,29 @@ static void way_rows(void)
 
 	count = sel = top = 0;
 	in_list = 2;
-	add(LIVE, "START LIVE", "Leave the drive plugged in", GREEN);
-	add(IN_RAM, "COPY TO MEMORY", cur.mb <= room_mb() ? "Then the drive can be taken out" : "Too big for the memory", cur.mb <= room_mb() ? GREEN : RED);
+	if (cur.from == PHONE) add(LIVE, "START", "Changes are not kept", GREEN);
+	else add(LIVE, "START LIVE", "Leave the drive plugged in", GREEN);
+	add(IN_RAM, "COPY TO MEMORY", cur.mb > room_mb() ? "Too big for the memory" : cur.from == PHONE ? "Faster, but less memory is left" : "Then the drive can be taken out", cur.mb <= room_mb() ? GREEN : RED);
 	save_name(p, sizeof(p), cur.path);
-	if (!stat(p, &st) && S_ISREG(st.st_mode)) add(KEEP, "KEEP CHANGES", "Go on where you left off", BLUE);
+	if (cur.from != PHONE && !stat(p, &st) && S_ISREG(st.st_mode)) add(KEEP, "KEEP CHANGES", "Go on where you left off", BLUE);
+	if (cur.from == PHONE) add(REMOVE, "REMOVE", "Delete it from the phone", RED);
+	else if (src[PHONE].on) {
+		char note[40];
+		int ok = cur.mb <= phone_mb();
+
+		snprintf(note, sizeof(note), ok ? "On the phone, %d MB are free" : "Too big, only %d MB are free", phone_mb() > 0 ? phone_mb() : 0);
+		add(INSTALL, "INSTALL", note, ok ? BLUE : RED);
+	}
 	add(TO_LIST, "BACK", "", BLUE);
+}
+
+static void sure_rows(int what)
+{
+	count = sel = top = 0;
+	in_list = 3;
+	add(TO_WAYS, "NO, GO BACK", "", BLUE);
+	if (what == DO_INSTALL) add(what, "YES, INSTALL", "Do not switch off or unplug", GREEN);
+	else add(what, "YES, REMOVE", "Delete it from the phone", RED);
 }
 
 static void undo(void)
@@ -528,41 +632,131 @@ static const char *attach(const char *file, const char *fs, const char *at, int 
 	return err;
 }
 
-/* Copy the chosen image to MEM "/image". Returns an error text or NULL. */
-static const char *to_memory(void)
+static uint32_t sum(uint32_t h, const char *b, int n)
+{
+	for (int i = 0; i < n; i++) h = (h ^ (uint8_t)b[i]) * 16777619u;	/* FNV-1a */
+	return h;
+}
+
+/* Read a whole file, copy it to "out" (or -1) and add it up. NULL or an error text. */
+static const char *pump(const char *from, int out, const char *what, uint32_t *check)
 {
 	static char buf[1 << 20];
 	const char *err = NULL;
+	int in = open(from, O_RDONLY | O_CLOEXEC), n = 0, mb = 0, shown = -1;
 	char b[48];
-	int in, out = -1, n = 0, mb = 0, shown = -1;
 
-	if (cur.mb > room_mb()) return "Too big for the memory";
-	mkdir(MEM, 0755);
-	snprintf(b, sizeof(b), "size=%dm,mode=700", cur.mb + 2);
-	if (mount("tmpfs", MEM, "tmpfs", 0, b)) { say("memory", errno); return "Cannot use the memory"; }
-	in = open(cur.path, O_RDONLY | O_CLOEXEC);
-	if (in >= 0) out = open(MEM "/image", O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
-	if (out < 0) err = "Cannot read the image";
-	while (!err) {
+	if (in < 0) { say(from, errno); return "Cannot read the image"; }
+	*check = 2166136261u;
+	for (;;) {
 		int full = 0;
 
 		/* whole blocks, so that mb counts right */
 		while (full < (int)sizeof(buf) && (n = read(in, buf + full, sizeof(buf) - full)) > 0) full += n;
-		if (n < 0) { say("copy", errno); err = "The drive stopped answering"; }
-		else if (full && write(out, buf, full) != full) { say("copy", errno); err = "The memory is full"; }
-		if (err || full < (int)sizeof(buf)) break;
+		if (n < 0) { say("copy", errno); err = "The drive stopped answering"; break; }
+		*check = sum(*check, buf, full);
+		if (out >= 0 && full && write(out, buf, full) != full) { say("copy", errno); err = "It could not be written"; break; }
+		if (full < (int)sizeof(buf)) break;
 		mb++;
+		/* do not let hundreds of MB wait in memory */
+		if (out >= 0 && in_list == 3 && mb % 16 == 0) fdatasync(out);
 		if (fbmem && mb * 100 / cur.mb != shown) {
 			shown = mb * 100 / cur.mb;
-			snprintf(b, sizeof(b), "Copying to memory... %d%%", shown);
+			snprintf(b, sizeof(b), "%s %d%%", what, shown);
 			draw(-1, b);
 		}
 	}
 	/* mb whole blocks and a rest: fewer means the file was cut short */
 	if (!err && mb + 1 < cur.mb) err = "The drive stopped answering";
-	if (in >= 0) close(in);
+	close(in);
+	return err;
+}
+
+/* Copy the chosen image to MEM "/image". Returns an error text or NULL. */
+static const char *to_memory(void)
+{
+	const char *err;
+	uint32_t c;
+	char b[48];
+	int out;
+
+	if (cur.mb > room_mb()) return "Too big for the memory";
+	mkdir(MEM, 0755);
+	snprintf(b, sizeof(b), "size=%dm,mode=700", cur.mb + 2);
+	if (mount("tmpfs", MEM, "tmpfs", 0, b)) { say("memory", errno); return "Cannot use the memory"; }
+	out = open(MEM "/image", O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+	err = out < 0 ? "Cannot use the memory" : pump(cur.path, out, "Copying to memory...", &c);
 	if (out >= 0) close(out);
 	if (err) umount2(MEM, MNT_DETACH);
+	return err;
+}
+
+/* Make the system partition writable or not. */
+static int phone_rw(int rw)
+{
+	int r;
+
+	if (!rw) sync();
+	r = mount(NULL, src[PHONE].dir, NULL, MS_REMOUNT | MS_NODEV | MS_NOSUID | (rw ? 0 : MS_RDONLY), NULL);
+	if (r) say(rw ? "phone rw" : "phone ro", errno);
+	return r;
+}
+
+static int battery(void)
+{
+	char b[16] = "";
+	int fd = open(DIR_ "/sys/class/power_supply/battery/capacity", O_RDONLY);
+
+	if (fd < 0) return 100;
+	if (read(fd, b, sizeof(b) - 1) < 0) b[0] = 0;
+	close(fd);
+	return atoi(b);
+}
+
+/* Copy the chosen image to the system partition. Returns a text for the screen. */
+static const char *install(void)
+{
+	const char *base = strrchr(cur.path, '/') + 1, *err = NULL;
+	char to[330], tmp[340];
+	uint32_t want, got;
+	int out;
+
+	if (cur.mb > phone_mb()) return "Not enough free space on the phone";
+	if (battery() < 30) return "Charge the phone to 30% first";
+	if (!more_time(INSTALL_LIMIT)) return "Restart the phone, then try again";
+	snprintf(to, sizeof(to), "%s/MAKELI/%s", src[PHONE].dir, base);
+	snprintf(tmp, sizeof(tmp), "%s.new", to);
+	if (!access(to, F_OK)) return "It is already installed";
+	if (phone_rw(1)) return "The phone's storage is locked";
+	mkdir(DIR_ "/phone/MAKELI", 0755);
+	unlink(tmp);
+	out = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+	if (out < 0) { say("install", errno); err = "It could not be written"; }
+	else {
+		err = pump(cur.path, out, "Installing...", &want);
+		if (!err && fsync(out)) err = "It could not be written";
+		/* read it back from the storage, not from memory */
+		posix_fadvise(out, 0, 0, POSIX_FADV_DONTNEED);
+		close(out);
+		if (!err) err = pump(tmp, -1, "Checking...", &got);
+		if (!err && got != want) err = "The copy is damaged, try again";
+		if (!err && rename(tmp, to)) err = "It could not be written";
+		if (err) unlink(tmp);
+	}
+	phone_rw(0);
+	more_time(HARD_LIMIT);
+	say(err ? "install failed" : "installed", cur.mb);
+	return err;
+}
+
+static const char *uninstall(void)
+{
+	const char *err = NULL;
+
+	if (cur.from != PHONE) return "Not on the phone";
+	if (phone_rw(1)) return "The phone's storage is locked";
+	if (unlink(cur.path)) { say("remove", errno); err = "It could not be removed"; }
+	phone_rw(0);
 	return err;
 }
 
@@ -641,7 +835,7 @@ static void hand_over(void)
 /* Returns a message to show when the choice did not leave the menu. */
 static const char *choose(void)
 {
-	static const char *const st[] = { "Starting MAKELI OS...", "Looking for systems...", "Opening recovery...", "Opening fastboot...", "Switching off...", "", "", "Starting, please wait...", "Copying to memory...", "Starting, please wait...", "" };
+	static const char *const st[] = { "Starting MAKELI OS...", "Looking for systems...", "Opening recovery...", "Opening fastboot...", "Switching off...", "", "", "Starting, please wait...", "Copying to memory...", "Starting, please wait...", "", "", "", "Installing...", "Removing...", "" };
 	int c = rows[sel].id;
 	const char *err;
 
@@ -663,8 +857,26 @@ static const char *choose(void)
 		way_rows();
 		return NULL;
 	case TO_LIST:
-		image_rows();
+		if (cur.from == PHONE) main_rows();
+		else image_rows();
 		return NULL;
+	case INSTALL:
+		if (cur.mb > phone_mb()) return "Not enough free space on the phone";
+		sure_rows(DO_INSTALL);
+		return NULL;
+	case REMOVE:
+		sure_rows(DO_REMOVE);
+		return NULL;
+	case TO_WAYS:
+		way_rows();
+		return NULL;
+	case DO_INSTALL:
+	case DO_REMOVE:
+		err = test ? "Test: nothing is changed" : c == DO_INSTALL ? install() : uninstall();
+		if (err) { way_rows(); return err; }
+		sources_off();
+		main_rows();
+		return c == DO_INSTALL ? "Installed. The drive can go." : "Removed";
 	case LIVE:
 	case IN_RAM:
 	case KEEP:
@@ -672,7 +884,7 @@ static const char *choose(void)
 		if (err) return err;
 		if (test) { undo(); return "Test: it would start now"; }
 		/* nothing uses the drive any more: let go of it */
-		if (c == IN_RAM) source_off(&src[cur.from]);
+		if (c == IN_RAM && cur.from != PHONE) source_off(&src[cur.from]);
 		finish(OTHER_OS);
 	}
 	if (test || c == ANDROID) finish(0);
@@ -696,14 +908,6 @@ static void light(void)
 }
 
 static void too_long(int s) { (void)s; finish(0); }
-static int now_ms(void)
-{
-	struct timespec t;
-
-	clock_gettime(CLOCK_MONOTONIC, &t);
-	return (int)(t.tv_sec % 1000000) * 1000 + t.tv_nsec / 1000000;
-}
-static int now(void) { return now_ms() / 1000; }
 
 int main(int argc, char **argv)
 {
@@ -718,21 +922,31 @@ int main(int argc, char **argv)
 	mkdir(DIR_, 0755);
 	mkdir(DIR_ "/sys", 0755);
 	mknod(DIR_ "/kmsg", S_IFCHR | 0600, makedev(1, 11));
-	signal(SIGALRM, too_long);
-	alarm(HARD_LIMIT);
+	more_time(HARD_LIMIT);
 	if (mount("sysfs", DIR_ "/sys", "sysfs", 0, NULL)) { say("sysfs", errno); return 1; }
 
 	if (argc > 2 && !strcmp(argv[1], "try")) {
+		const char *way = argc > 3 ? argv[3] : "";
+
 		mkdir(CARD, 0755);
 		src[0].on = !mount(argv[2], CARD, NULL, MS_BIND, NULL);
-		image_rows();
+		mkdir(src[PHONE].dir, 0755);
+		if (argc > 4) src[PHONE].on = !mount(argv[4], src[PHONE].dir, NULL, MS_BIND, NULL);
+		if (!strcmp(way, "remove") || !strcmp(way, "phone")) main_rows();
+		else image_rows();
 		for (int i = 0; i < count; i++) printf("%s | %s\n", rows[i].name, rows[i].note);
 		for (int i = 0; i < count; i++)
 			if (rows[i].id == IMAGE && kinds[i]) {
 				pick(i);
 				way_rows();
 				for (int k = 0; k < count; k++) printf("  %s | %s\n", rows[k].name, rows[k].note);
-				msg = prepare(argc > 3 ? IN_RAM : LIVE);
+				if (!strcmp(way, "install") || !strcmp(way, "remove")) {
+					msg = *way == 'i' ? install() : uninstall();
+					printf("%s: %s\n", way, msg ? msg : "done");
+					fflush(stdout);
+					finish(msg != NULL);
+				}
+				msg = prepare(!strcmp(way, "ram") ? IN_RAM : LIVE);
 				printf("%s: %s\n", cur.name, msg ? msg : "ready");
 				fflush(stdout);
 				finish(msg ? 1 : OTHER_OS);
@@ -782,7 +996,7 @@ int main(int argc, char **argv)
 		}
 		if (in_list && !test && now() != looked) {
 			looked = now();
-			if (look_all() && (in_list == 1 || !src[cur.from].on)) {
+			if (look_all() && (in_list == 1 || (cur.from != PHONE && !src[cur.from].on))) {
 				image_rows();
 				dirty = 1;
 				end = now() + WAIT_IDLE;

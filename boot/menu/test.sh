@@ -22,4 +22,37 @@ for way in "" ram; do
 		echo change > /makeli/new/file; [ "$(cat /makeli/new/file)" = change ]
 		df -h /makeli/ram; echo "OK: start ${way:-live}"'
 done
+
+# installing on a pretend system partition, made like the phone's (no journal)
+truncate -s 100M "$T/system.img"
+mke2fs -q -t ext4 -O ^has_journal,^metadata_csum,^64bit "$T/system.img"
+mkdir "$T/phone"; mount -o loop "$T/system.img" "$T/phone"
+mkdir -p "$T/phone/system"; for i in $(seq 40); do head -c 1500000 /dev/urandom > "$T/phone/system/$i"; rm -f "$T/phone/system/$((i - 3))"; done
+printf 'not a system' > "$T/card/MAKELI/tiny.img"; mksquashfs "$T/root" "$T/card/MAKELI/tiny.img" -comp xz -no-progress -quiet -noappend
+before=$(cd "$T/phone"; find system -type f -exec sha256sum {} + | sort | sha256sum)
+export before
+same() { [ "$(cd "$T/phone"; find system -type f -exec sha256sum {} + | sort | sha256sum)" = "$before" ]; }
+check() { # the file system must be in order each time
+	umount "$T/phone"; e2fsck -fn "$T/system.img"; mount -o loop,ro "$T/system.img" "$T/phone"; same
+}
+menu() { unshare -m --propagation private "$T/menu" try "$T/card" "$@"; }
+mount -o remount,ro "$T/phone"
+menu install "$T/phone"; check
+cmp "$T/card/MAKELI/tiny.img" "$T/phone/MAKELI/tiny.img"
+if menu install "$T/phone"; then echo "installed twice"; exit 1; fi
+unshare -m --propagation private bash -euo pipefail -c '
+	r=0; "$T/menu" try "$T/root" phone "$T/phone" || r=$?; [ $r = 42 ]
+	[ "$(sha256sum < /makeli/new/data)" = "$sum" ]; echo "OK: start installed"'
+sleep 1
+menu remove "$T/phone"; check
+[ ! -e "$T/phone/MAKELI/tiny.img" ]
+# stopped in the middle: nothing half-made is listed and nothing else changes
+head -c 30000000 /dev/urandom > "$T/root/data"; mksquashfs "$T/root" "$T/card/MAKELI/tiny.img" -comp xz -no-progress -quiet -noappend
+menu install "$T/phone" & sleep 0.15; pkill -9 -f "$T/menu try" || echo "it was faster"; wait $! || true
+sleep 1; mount -o remount,ro "$T/phone"; ls -l "$T/phone/MAKELI"; check
+# too big for the space that is left
+rm -f "$T/card/MAKELI/tiny.img"; head -c 90000000 /dev/urandom > "$T/root/data"; mksquashfs "$T/root" "$T/card/MAKELI/big.img" -comp xz -no-progress -quiet
+if menu install "$T/phone"; then echo "installed without space"; exit 1; fi
+check; echo "OK: all"
+umount "$T/phone"
 rm -rf "$T"
