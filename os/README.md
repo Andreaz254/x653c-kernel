@@ -16,6 +16,11 @@ Kali. Hardware support stays as it is; the interface and tools are ours.
 - `../boot/menu/`: boot menu inside the kernel image.
 - `kali/install.sh`: unpacks the official Kali NetHunter armhf system to
   `/data/local/nhsystem/kali-armhf`. The `kali` command in the console enters it.
+- `users/`: LSPosed module: second user opened by its own pattern, theme per
+  user, popup windows, OTG switch in the side panel.
+- `live/`: Linux images the boot menu starts from the card or a flash drive.
+  `wifi.c` starts the phone's own Wi-Fi without Android, `wifi` connects,
+  `makeli-report` saves the messages of a session on the drive.
 - `../configs/x653c_kali.config`: kernel options for Kali.
 - `../tools/logo_extract.py`, `logo_pack.py`: boot logo pictures (720x1600).
 
