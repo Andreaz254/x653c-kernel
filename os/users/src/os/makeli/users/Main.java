@@ -29,7 +29,7 @@ public class Main implements IXposedHookLoadPackage {
     private static final String MEDIATOR = "com.android.systemui.keyguard.KeyguardViewMediator";
     private static final long SWITCH_LIMIT_MS = 60000;
 
-    private static void log(String s) { XposedBridge.log("MAKELI users: " + s); }
+    static void log(String s) { XposedBridge.log("MAKELI users: " + s); }
 
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam p) {
@@ -85,6 +85,7 @@ public class Main implements IXposedHookLoadPackage {
         });
         splitScreen(cl);
         log("system ready");
+        try { Popups.system(cl); } catch (Throwable t) { XposedBridge.log(t); }
     }
 
     /** Android turns split screen and floating windows off on phones with little memory. */
@@ -179,5 +180,6 @@ public class Main implements IXposedHookLoadPackage {
         });
         splitScreen(cl);
         log("lock screen ready");
+        try { Popups.recents(cl); } catch (Throwable t) { XposedBridge.log(t); }
     }
 }

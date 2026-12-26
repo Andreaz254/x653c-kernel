@@ -1,0 +1,6 @@
+id=x653c_popup
+name=X653C popup windows
+version=v1
+versionCode=1
+author=mak3li
+description=Turns on the popup windows that are built into this Android: they stay above other apps. Needs the MAKELI users module for the buttons.
