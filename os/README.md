@@ -28,5 +28,7 @@ Kali. Hardware support stays as it is; the interface and tools are ours.
 - `../configs/x653c_kali.config`: kernel options for Kali.
 - `../tools/logo_extract.py`, `logo_pack.py`: boot logo pictures (720x1600).
 
-Status: all of the above runs on the phone. Not done: Metasploit, lock screen
-colours, a few Settings icons. USB Wi-Fi adapters are untested.
+Status: the above runs on the phone unless named here. Not done: Metasploit, lock screen
+colours, a few Settings icons. Not confirmed on the phone yet: copy to memory and
+install in the boot menu, joining a Wi-Fi network in the live systems, USB Wi-Fi
+adapters.
