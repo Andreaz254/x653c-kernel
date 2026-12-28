@@ -3,6 +3,10 @@
 Custom kernel port for the Infinix X653C (MT6761 / Helio A22, 32-bit ARM, Linux 4.9.117), built on the
 MediaTek base source [android_kernel_mediatek_mt6761-62-4.9](https://github.com/mediatek-android-development/android_kernel_mediatek_mt6761-62-4.9).
 
+**Only for the X653C with Android 9.** Flash from TWRP, keep a copy of your own boot partition, and expect that
+things can break: this is a hobby project without any warranty. Finished kernels are under Releases.
+The boot menu and the MAKELI system on top of Android are described in [os/README.md](os/README.md).
+
 | Path | What |
 |---|---|
 | `.github/workflows/build.yml` | Builds `zImage-dtb` (Actions → Build kernel → Run workflow) |
