@@ -13,12 +13,16 @@ Kali. Hardware support stays as it is; the interface and tools are ours.
   edits the apps in `apps.txt`, `palette.py` builds the overlays, `install.sh`
   installs or undoes both from TWRP. Patched apps are not in the repo.
 - `lock/nolock`: removes a broken screen lock.
-- `../boot/menu/`: boot menu inside the kernel image.
+- `../boot/menu/`: boot menu inside the kernel image. It starts other systems from
+  the card or a flash drive, from a copy in memory, or installed in the free space
+  of the system partition. `test.sh` tries this on a PC (workflow "Boot menu").
 - `kali/install.sh`: unpacks the official Kali NetHunter armhf system to
   `/data/local/nhsystem/kali-armhf`. The `kali` command in the console enters it.
 - `users/`: LSPosed module: second user opened by its own pattern, theme per
   user, popup windows, OTG switch in the side panel.
 - `live/`: Linux images the boot menu starts from the card or a flash drive.
+  `build.sh` makes alpine, debian, void, openwrt, kali and windows-style (Kali's base
+  with a Windows 10 look, not Windows). Big ones are in the release `kali-live`.
   `wifi.c` starts the phone's own Wi-Fi without Android, `wifi` connects,
   `makeli-report` saves the messages of a session on the drive.
 - `../configs/x653c_kali.config`: kernel options for Kali.
